@@ -78,8 +78,17 @@ const PROVIDERS = [
             : path.match(/^\/(?:shorts|embed|live|v)\/([\w-]{6,})/)?.[1];
 
       return id
-        ? `https://www.youtube.com/embed/${encodeURIComponent(id)}?playsinline=1&rel=0`
+        ? `https://www.youtube.com/embed/${encodeURIComponent(id)}?autoplay=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&fs=1`
         : null;
+    },
+    poster: ({ url, host, path }) => {
+      const id =
+        host === "youtu.be"
+          ? path.split("/")[1]
+          : path === "/watch"
+            ? url.searchParams.get("v")
+            : path.match(/^\/(?:shorts|embed|live|v)\/([\w-]{6,})/)?.[1];
+      return id ? encodeURIComponent(id) : null;
     },
   },
   {
@@ -132,7 +141,10 @@ function getVideoInfo(value = "") {
   for (const provider of PROVIDERS) {
     if (!provider.match(host)) continue;
     const embedUrl = provider.embed(context);
-    if (embedUrl) return { type: "embed", name: provider.name, embedUrl };
+    if (embedUrl) {
+      const posterId = provider.poster ? provider.poster(context) : null;
+      return { type: "embed", name: provider.name, embedUrl, posterId };
+    }
   }
 
   if (VIDEO_FILE.test(url.pathname)) {
@@ -279,6 +291,26 @@ function Loader({ slow, onRetry }) {
   );
 }
 
+/** Thumbnail + play button. The YouTube iframe (and its title bar) is only
+ *  mounted after the visitor clicks, so no YouTube info is ever shown. */
+function Poster({ id, title, onPlay }) {
+  const [src, setSrc] = useState(`https://i.ytimg.com/vi/${id}/maxresdefault.jpg`);
+
+  return (
+    <button type="button" className="wd-poster" onClick={onPlay} aria-label={`Play ${title}`}>
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        onError={() => setSrc(`https://i.ytimg.com/vi/${id}/hqdefault.jpg`)}
+      />
+      <span className="wd-play" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="28" height="28"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>
+      </span>
+    </button>
+  );
+}
+
 function WeddingMedia({ video, portrait }) {
   const source = video.embedUrl || video.embedCode || video.url || "";
   const info = useMemo(() => getVideoInfo(source), [source]);
@@ -287,7 +319,10 @@ function WeddingMedia({ video, portrait }) {
   const frameRef = useRef(null);
   const near = useNearScreen(frameRef);
   const isPlayable = info?.type === "embed" || info?.type === "file";
-  const load = usePlayerLoad(isPlayable && near);
+  const [started, setStarted] = useState(false);
+  const usePoster = Boolean(info?.posterId);
+  const mountPlayer = near && (!usePoster || started);
+  const load = usePlayerLoad(isPlayable && mountPlayer);
   const frameClass = `wd-frame ${portrait ? "wd-frame--port" : "wd-frame--land"}`;
 
   if (!isPlayable) {
@@ -324,7 +359,11 @@ function WeddingMedia({ video, portrait }) {
         />
       )}
 
-      {near && info.type === "embed" && (
+      {near && usePoster && !started && (
+        <Poster id={info.posterId} title={title} onPlay={() => setStarted(true)} />
+      )}
+
+      {mountPlayer && info.type === "embed" && (
         <iframe
           key={load.attempt}
           src={info.embedUrl}
@@ -337,7 +376,7 @@ function WeddingMedia({ video, portrait }) {
         />
       )}
 
-      {near && !load.ready && <Loader slow={load.slow} onRetry={load.retry} />}
+      {mountPlayer && !load.ready && <Loader slow={load.slow} onRetry={load.retry} />}
     </div>
   );
 }
@@ -346,12 +385,6 @@ function WeddingCard({ video, portrait }) {
   return (
     <article className="wd-card">
       <WeddingMedia video={video} portrait={portrait} />
-      {(video.title || video.description) && (
-        <div className="wd-info">
-          {video.title && <h4>{video.title}</h4>}
-          {video.description && <p>{video.description}</p>}
-        </div>
-      )}
     </article>
   );
 }

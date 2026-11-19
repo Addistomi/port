@@ -4393,38 +4393,73 @@ dialog.cv-card::backdrop {
   }
 }
 /* ==========================================================================
-   11. Reels (short videos under the hero)
-   Light on purpose: no mask-image, no always-running animation and no
-   transform on a card that is playing, because those can make iframes and
-   videos draw blank in Safari and Chrome.
+   Reels (short videos under the hero)
+   Look: a film-strip. Sprocket holes run along the top and bottom of the
+   section, and every clip has its own colour, a glass play button and a
+   small timeline on its cover.
+
+   Uses your tokens when they exist (--ink, --muted, --line, --accent,
+   --c1 to --c5, --display, --body) and has a fallback for each.
+
+   Safe for players: nothing here moves, masks or animates a card that holds
+   an iframe or video. Hover effects only touch the cover image and shadows,
+   and the cover disappears once a video is playing.
    ========================================================================== */
 
-/* ---------- Section ---------- */
-
 .reels {
+  --r-ink: var(--ink, currentColor);
+  --r-muted: var(--muted, #7b8090);
+  --r-line: var(--line, rgba(128, 128, 140, 0.3));
+  --r-accent: var(--accent, #6c5ce7);
+  --r-c1: var(--c1, #6c5ce7);
+  --r-c2: var(--c2, #00b8d9);
+  --r-c3: var(--c3, #ff6b9d);
+  --r-c4: var(--c4, #ffb020);
+  --r-c5: var(--c5, #2ecc8f);
+  --r-radius: 22px;
+  --r-hole: rgba(128, 128, 140, 0.28);
+
   position: relative;
   width: 100%;
-  padding: 3.5rem 1.5rem;
+  padding: clamp(3.25rem, 7vw, 5.5rem) 0;
   overflow: hidden;
 }
 
-/* Soft colour wash behind the section (gradients are already soft, no blur) */
-.reels::before {
-  content: "";
-  position: absolute;
-  inset: 10% -10% auto;
-  height: 60%;
-  z-index: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(40% 60% at 20% 30%, color-mix(in srgb, var(--c1) 22%, transparent), transparent 70%),
-    radial-gradient(40% 60% at 80% 40%, color-mix(in srgb, var(--c2) 20%, transparent), transparent 70%);
-  opacity: .7;
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+  .reels {
+    --r-hole: color-mix(in srgb, var(--r-ink) 16%, transparent);
+  }
 }
 
-.reels > * {
+/* Sprocket holes along the top and bottom edge */
+.reels::before,
+.reels::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 10px;
+  pointer-events: none;
+  background-image: linear-gradient(90deg, var(--r-hole) 0 12px, transparent 12px 28px);
+  background-size: 28px 10px;
+}
+
+.reels::before {
+  top: 14px;
+}
+
+.reels::after {
+  bottom: 14px;
+}
+
+.reels-head,
+.reels-row,
+.reels-error {
   position: relative;
   z-index: 1;
+  max-width: 1100px;
+  margin-inline: auto;
+  padding-inline: 1.25rem;
 }
 
 /* ---------- Heading ---------- */
@@ -4434,65 +4469,64 @@ dialog.cv-card::backdrop {
   align-items: flex-end;
   justify-content: space-between;
   gap: 1rem;
-  max-width: 1100px;
-  margin: 0 auto 1.5rem;
+  margin-bottom: 1.6rem;
 }
 
 .reels-head h2 {
-  display: inline-flex;
-  align-items: center;
-  gap: .6rem;
-  margin: 0 0 .5rem;
-  font: 800 clamp(1.6rem, 4vw, 2.4rem)/1.1 var(--display);
-  letter-spacing: -.025em;
-  background: linear-gradient(90deg, var(--ink) 30%, var(--accent));
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  color: transparent;
+  margin: 0 0 0.4rem;
+  font: 800 clamp(1.9rem, 5vw, 3rem) / 1.05 var(--display, system-ui, sans-serif);
+  letter-spacing: -0.03em;
+  color: var(--r-ink);
 }
 
-.reels-head h2::before {
+.reels-head h2::after {
   content: "";
-  flex: none;
-  width: .6rem;
-  height: .6rem;
-  border-radius: 50%;
-  background: var(--accent);
+  display: block;
+  width: 56px;
+  height: 4px;
+  margin-top: 0.7rem;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--r-accent), var(--r-c2));
 }
 
 .reels-head p {
   margin: 0;
-  color: var(--muted);
+  color: var(--r-muted);
 }
 
-/* Arrow buttons (hidden on touch screens, where people swipe) */
+/* ---------- Arrow buttons (hidden on touch screens, where people swipe) ---------- */
+
 .reels-nav {
   display: flex;
   flex: none;
-  gap: .5rem;
+  gap: 0.5rem;
 }
 
 .reels-nav button {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  padding: 0 0 .15rem;
-  font: 400 1.5rem/1 var(--body);
-  color: var(--ink);
+  width: 46px;
+  height: 46px;
+  padding: 0 0 0.15rem;
+  font: 400 1.6rem / 1 var(--body, system-ui, sans-serif);
+  color: var(--r-ink);
   background: transparent;
-  border: 1px solid var(--line);
+  border: 1px solid var(--r-line);
   border-radius: 50%;
   cursor: pointer;
-  transition: background .2s, color .2s, border-color .2s;
+  transition: background 0.2s, color 0.2s, border-color 0.2s, opacity 0.2s;
 }
 
-.reels-nav button:hover,
+.reels-nav button:hover:not(:disabled),
 .reels-nav button:focus-visible {
   color: #fff;
-  background: var(--accent);
+  background: linear-gradient(135deg, var(--r-accent), var(--r-c2));
   border-color: transparent;
+}
+
+.reels-nav button:disabled {
+  opacity: 0.3;
+  cursor: default;
 }
 
 @media (hover: none) and (pointer: coarse) {
@@ -4504,127 +4538,64 @@ dialog.cv-card::backdrop {
 /* ---------- Scrolling row ---------- */
 
 .reels-row {
-  max-width: 1100px;
-  margin: 0 auto;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(240px, 300px);
-  gap: 1.1rem;
-  /* extra top room so the hover lift is not clipped */
-  padding: 1.1rem 1.5rem 1.5rem;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-snap-type: x mandatory;
-  scroll-padding-inline: 1.5rem;
-  overscroll-behavior-x: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--accent) transparent;
-  counter-reset: reel;
-}
-
-.reels-row::-webkit-scrollbar {
-  height: 8px;
-}
-
-.reels-row::-webkit-scrollbar-track {
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
-  border-radius: 999px;
-}
-
-.reels-row::-webkit-scrollbar-thumb {
-  background: linear-gradient(90deg, var(--c1), var(--c2), var(--c3));
-  border-radius: 999px;
-}
-
-/* ---------- Card ---------- */
-
-.reel {
-  position: relative;
   display: flex;
-  flex-direction: column;
-  width: 100%;
+  align-items: flex-start;
+  gap: 1.15rem;
+  overflow-x: auto;
+  padding-block: 0.5rem 1.6rem; /* room for the colour glow */
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: 1.25rem;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+/* Each clip gets its own colour */
+.reel {
+  --tone: var(--r-c1);
+  flex: 0 0 clamp(210px, 68vw, 290px);
   min-width: 0;
-  overflow: hidden;
-  isolation: isolate;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 18px;
   scroll-snap-align: start;
-  counter-increment: reel;
-  box-shadow: 0 10px 30px -22px rgba(0, 0, 0, .9);
-  transition: transform .3s cubic-bezier(.2, .8, .2, 1), box-shadow .3s, border-color .3s;
 }
 
-/* Each card gets its own glow colour */
-.reel:nth-child(5n+1) { --k: var(--c1); }
-.reel:nth-child(5n+2) { --k: var(--c2); }
-.reel:nth-child(5n+3) { --k: var(--c3); }
-.reel:nth-child(5n+4) { --k: var(--c4); }
-.reel:nth-child(5n+5) { --k: var(--c5); }
+.reel:nth-child(5n + 2) { --tone: var(--r-c2); }
+.reel:nth-child(5n + 3) { --tone: var(--r-c3); }
+.reel:nth-child(5n + 4) { --tone: var(--r-c4); }
+.reel:nth-child(5n + 5) { --tone: var(--r-c5); }
 
-/* Glow: on hover (real mouse only) and on keyboard focus.
-   The lift never applies to a card that is playing. */
-@media (hover: hover) {
-  .reel:not(.is-playing):hover {
-    transform: translateY(-6px);
-  }
-
-  .reel:hover {
-    border-color: color-mix(in srgb, var(--k, var(--accent)) 60%, var(--line));
-    box-shadow:
-      0 0 30px -4px color-mix(in srgb, var(--k, var(--accent)) 55%, transparent),
-      0 24px 50px -16px rgba(0, 0, 0, .7);
-  }
-
-  .reel:hover .reel-info h3 {
-    color: var(--k, var(--accent));
-  }
-}
-
-.reel:focus-within {
-  border-color: color-mix(in srgb, var(--k, var(--accent)) 60%, var(--line));
-}
-
-/* Number badge: 01, 02, 03 ... (hidden while playing so it never covers the player) */
-.reel:not(.skeleton)::after {
-  content: counter(reel, decimal-leading-zero);
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  z-index: 4;
-  padding: .4rem .65rem;
-  font: 700 .72rem/1 var(--body);
-  letter-spacing: .08em;
-  color: #fff;
-  background: rgba(10, 12, 20, .7);
-  border: 1px solid color-mix(in srgb, var(--k, var(--accent)) 70%, transparent);
-  border-radius: 999px;
-  pointer-events: none;
-  transition: opacity .2s;
-}
-
-.reel.is-playing::after {
-  opacity: 0;
-}
-
-/* ---------- Video frame (vertical 9:16) ---------- */
+/* ---------- Frame, cover and player ---------- */
 
 .reel-frame {
   position: relative;
   width: 100%;
   aspect-ratio: 9 / 16;
   overflow: hidden;
-  background: #000;
-  border-radius: 17px 17px 0 0;
+  isolation: isolate;
+  background: #0d0e13;
+  border-radius: var(--r-radius);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 18px 36px -20px rgba(0, 0, 0, 0.7);
+  transition: box-shadow 0.3s ease;
 }
 
-.reel-frame:only-child {
-  border-radius: 17px;
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+  .reel-frame {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--tone) 35%, transparent),
+      0 22px 40px -22px color-mix(in srgb, var(--tone) 75%, transparent);
+  }
+
+  .reel:hover .reel-frame,
+  .reel:focus-within .reel-frame {
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--tone) 80%, transparent),
+      0 26px 48px -20px color-mix(in srgb, var(--tone) 90%, transparent);
+  }
 }
 
-/* Scoped to the reel frame so the hero video is not affected. */
-.reel .reel-frame iframe,
-.reel .reel-frame video {
+.reel-frame iframe,
+.reel-frame video {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -4632,27 +4603,45 @@ dialog.cv-card::backdrop {
   background: #000;
 }
 
-.reel .reel-frame iframe {
-  position: absolute;
-  inset: 0;
+.reel-frame video {
+  object-fit: contain;
 }
 
-.reel .reel-frame video {
-  object-fit: cover;
+/* YouTube: its title and channel bar sits at the top of the player. The player
+   is made taller by the same amount above and below the frame, so the video
+   stays exactly centred and fills the frame, while the bar falls outside it.
+   If the bar still shows, raise --yt-bar (try 80px). */
+.reel-frame.is-youtube {
+  --yt-bar: 64px;
 }
 
-/* ---------- Cover (play button, poster, loading message) ---------- */
+.reel-frame.is-youtube iframe {
+  top: calc(var(--yt-bar) * -1);
+  height: calc(100% + var(--yt-bar) * 2);
+}
 
 .reel-cover {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 1;
   display: grid;
   place-items: center;
-  overflow: hidden;
-  background:
-    radial-gradient(80% 60% at 50% 0%, color-mix(in srgb, var(--k, var(--accent)) 35%, transparent), transparent 70%),
-    var(--bay, #111);
+  background: linear-gradient(160deg, #262942, #0d0e13 70%);
+}
+
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+  .reel-cover {
+    background: linear-gradient(160deg, color-mix(in srgb, var(--tone) 42%, #0d0e13), #0d0e13 75%);
+  }
+}
+
+/* A direct video file shows its own first frame through the cover */
+.reel-frame.is-file .reel-cover:not(.is-busy) {
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.reel-cover.is-busy {
+  background: rgba(8, 9, 14, 0.62);
 }
 
 .reel-poster {
@@ -4661,285 +4650,268 @@ dialog.cv-card::backdrop {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  user-select: none;
+  transition: transform 0.6s ease;
 }
 
-/* Darken the poster a little while the player loads */
-.reel-cover.is-loading::before {
+/* Soft dark fade at the bottom so the timeline always reads */
+.reel-cover:not(.is-busy)::before {
   content: "";
   position: absolute;
-  inset: 0;
-  background: rgba(10, 12, 20, .55);
+  inset: auto 0 0;
+  height: 34%;
+  pointer-events: none;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.6), transparent);
 }
 
-/* Play button: the whole cover is clickable */
+/* Timeline: a track with a coloured played part and a playhead */
+.reel-cover:not(.is-busy)::after {
+  content: "";
+  position: absolute;
+  left: 11%;
+  right: 11%;
+  bottom: 6%;
+  height: 4px;
+  pointer-events: none;
+  border-radius: 4px;
+  background:
+    radial-gradient(circle at 34% 50%, #fff 0 5px, transparent 5.5px),
+    linear-gradient(90deg, var(--tone) 0 34%, rgba(255, 255, 255, 0.3) 34%);
+  background-size: 100% 14px, 100% 100%;
+  background-repeat: no-repeat;
+  background-position: center, center;
+  box-shadow: 0 0 0 0 transparent;
+}
+
+@media (hover: hover) {
+  .reel:hover .reel-poster {
+    transform: scale(1.06);
+  }
+}
+
+/* The whole cover is the tap target */
 .reel-play {
   position: absolute;
   inset: 0;
+  z-index: 1;
   display: grid;
   place-items: center;
+  width: 100%;
   padding: 0;
-  background: none;
+  background: transparent;
   border: 0;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.reel-play-icon {
+/* Glass play button */
+.reel-icon {
   position: relative;
-  width: 64px;
-  height: 64px;
-  background: rgba(10, 12, 20, .6);
-  border: 1px solid rgba(255, 255, 255, .5);
+  display: grid;
+  place-items: center;
+  width: 68px;
+  aspect-ratio: 1;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.6);
   border-radius: 50%;
-  transition: transform .2s, background .2s;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
 }
 
-.reel-play-icon::before {
+.reel-icon::before {
+  content: "";
+  width: 22px;
+  aspect-ratio: 1;
+  margin-left: 5px;
+  background: #fff;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+/* A ring that goes out once when the button is hovered or focused */
+.reel-icon::after {
   content: "";
   position: absolute;
-  top: 50%;
-  left: 50%;
-  translate: -35% -50%;
-  border-style: solid;
-  border-width: 11px 0 11px 18px;
-  border-color: transparent transparent transparent #fff;
-}
-
-.reel-play:hover .reel-play-icon,
-.reel-play:focus-visible .reel-play-icon {
-  background: var(--k, var(--accent));
-  transform: scale(1.08);
-}
-
-.reel-play:focus-visible {
-  outline: 3px solid var(--k, var(--accent));
-  outline-offset: -3px;
-}
-
-/* Site name at the bottom of the cover */
-.reel-source {
-  position: absolute;
-  left: 10px;
-  bottom: 10px;
-  padding: .3rem .6rem;
-  font: 600 .72rem/1 var(--body);
-  color: #fff;
-  background: rgba(10, 12, 20, .7);
-  border-radius: 999px;
+  inset: -1px;
+  border: 2px solid var(--tone);
+  border-radius: 50%;
+  opacity: 0;
   pointer-events: none;
 }
 
-/* Loading message */
+.reel-play:hover .reel-icon,
+.reel-play:focus-visible .reel-icon {
+  background: var(--tone);
+  border-color: transparent;
+  transform: scale(1.08);
+}
+
+.reel-play:hover .reel-icon::after,
+.reel-play:focus-visible .reel-icon::after {
+  animation: reel-ring 0.7s ease-out 1;
+}
+
+@keyframes reel-ring {
+  from {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+}
+
+.reel-play:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: -6px;
+}
+
+/* ---------- Loading and messages ---------- */
+
+.reel-spinner {
+  width: 36px;
+  height: 36px;
+  border: 3px solid rgba(255, 255, 255, 0.22);
+  border-top-color: var(--tone, #fff);
+  border-radius: 50%;
+  animation: reel-spin 0.8s linear infinite;
+}
+
+@keyframes reel-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .reel-status {
-  position: relative;
   display: grid;
+  gap: 0.35rem;
   justify-items: center;
-  gap: .75rem;
-  padding: 1.5rem;
-  text-align: center;
+  padding: 1rem;
   color: #fff;
+  text-align: center;
 }
 
 .reel-status p {
   margin: 0;
-  font-size: .9rem;
-  font-weight: 500;
+  font-weight: 600;
 }
 
-/* Taking too long: the cover goes away, the player stays usable,
-   and only a small pill with two buttons remains at the bottom. */
-.reel-cover.is-slow {
-  place-items: end center;
-  background: none;
-  pointer-events: none;
-}
-
-.reel-status.is-slow {
-  gap: .5rem;
-  margin-bottom: 1rem;
-  padding: .7rem 1rem;
-  background: rgba(10, 12, 20, .85);
-  border-radius: 16px;
-}
-
-.reel-status.is-slow p {
-  font-size: .8rem;
+.reel-status small {
+  opacity: 0.75;
 }
 
 .reel-actions {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: .5rem;
-  pointer-events: auto;
+  gap: 0.5rem;
 }
-
-/* Spinner: gradient ring (only runs while a video is loading) */
-.reel-spinner {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: conic-gradient(from 0deg, transparent 0 25%, var(--c1), var(--c5), var(--c2));
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
-  animation: reel-spin .9s linear infinite;
-}
-
-/* ---------- Fallback when a link cannot be embedded ---------- */
-
-.reel-link,
-.reel-unavailable {
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: .75rem;
-  width: 100%;
-  height: 100%;
-  box-sizing: border-box;
-  padding: 1.5rem;
-  text-align: center;
-  overflow-wrap: anywhere;
-  color: var(--bay-ink, #fff);
-  background:
-    radial-gradient(80% 60% at 50% 0%, color-mix(in srgb, var(--k, var(--accent)) 35%, transparent), transparent 70%),
-    var(--bay, #171717);
-}
-
-.reel-link a {
-  font-weight: 600;
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-/* ---------- Buttons (Reload / Open original / Try again) ---------- */
 
 .reel-actions button,
 .reel-actions a,
+.reel-note a,
 .reels-error button {
-  padding: .45rem .9rem;
-  font: 600 .82rem var(--body);
-  line-height: 1.2;
+  padding: 0.6rem 1.1rem;
+  font: 600 0.9rem / 1 var(--body, system-ui, sans-serif);
   color: #fff;
   text-decoration: none;
-  background: rgba(255, 255, 255, .12);
-  border: 1px solid rgba(255, 255, 255, .35);
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.4);
   border-radius: 999px;
   cursor: pointer;
-  transition: background .2s;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  transition: background 0.2s;
 }
 
 .reel-actions button:hover,
 .reel-actions a:hover,
+.reel-note a:hover,
 .reels-error button:hover {
-  background: var(--k, var(--accent));
+  background: rgba(255, 255, 255, 0.28);
 }
 
-/* ---------- Text under the video ---------- */
-
-.reel-info {
-  padding: .9rem 1rem 1.1rem;
+.reel-actions :focus-visible,
+.reel-note a:focus-visible,
+.reels-error button:focus-visible {
+  outline: 3px solid var(--r-accent);
+  outline-offset: 2px;
 }
 
-.reel-info h3 {
-  margin: 0 0 .3rem;
-  font: 700 1.05rem/1.25 var(--display);
-  letter-spacing: -.01em;
-  overflow-wrap: anywhere;
-  transition: color .2s;
+.reel-note {
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  color: #fff;
+  text-align: center;
 }
 
-.reel-info p {
+.reel-note p {
   margin: 0;
-  font-size: .92rem;
-  color: var(--muted);
-  overflow-wrap: anywhere;
+  opacity: 0.75;
 }
 
-/* ---------- While the video list is loading ---------- */
+/* ---------- Placeholder and error ---------- */
 
-.reel.skeleton {
+.reel-skeleton {
   display: grid;
   place-items: center;
   aspect-ratio: 9 / 16;
-  background: linear-gradient(100deg,
-      var(--surface) 30%,
-      color-mix(in srgb, var(--accent) 18%, var(--line)) 50%,
-      var(--surface) 70%);
-  background-size: 200% 100%;
-  animation: reel-shimmer 1.4s linear infinite;
+  background: linear-gradient(160deg, #1b1d2b, #0d0e13);
+  border-radius: var(--r-radius);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
-/* ---------- When the video list could not be loaded ---------- */
-
 .reels-error {
-  display: grid;
-  justify-items: start;
-  gap: .8rem;
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: 2rem 1.5rem;
-  background: var(--surface);
-  border: 1px dashed var(--line);
-  border-radius: 18px;
+  text-align: center;
+  color: var(--r-muted);
 }
 
 .reels-error p {
-  margin: 0;
-  color: var(--muted);
+  margin: 0 0 0.9rem;
 }
 
 .reels-error button {
-  color: var(--ink);
+  color: var(--r-ink);
   background: transparent;
-  border-color: var(--line);
+  border-color: var(--r-line);
 }
 
-.reels-error button:hover {
-  color: #fff;
-}
-
-/* ---------- Animations ---------- */
-
-@keyframes reel-shimmer {
-  to { background-position: -200% 0; }
-}
-
-@keyframes reel-spin {
-  to { transform: rotate(360deg); }
-}
-
-/* ---------- Small screens ---------- */
+/* ---------- Small screens and preferences ---------- */
 
 @media (max-width: 600px) {
   .reels {
-    padding: 2.5rem 1rem;
+    --r-radius: 18px;
   }
 
-  .reels-row {
-    grid-auto-columns: minmax(72vw, 280px);
-    gap: .85rem;
-    padding-inline: 1rem;
-    scroll-padding-inline: 1rem;
+  .reels-head p {
+    font-size: 0.9rem;
+  }
+
+  .reel-icon {
+    width: 60px;
   }
 }
 
-/* ---------- Reduced motion ---------- */
-
 @media (prefers-reduced-motion: reduce) {
-  .reel,
-  .reel:hover {
-    transform: none;
+  .reel-spinner {
+    animation-duration: 2.4s;
+  }
+
+  .reel-poster,
+  .reel-icon,
+  .reel-frame {
     transition: none;
   }
 
-  .reel.skeleton {
+  .reel-play:hover .reel-icon::after,
+  .reel-play:focus-visible .reel-icon::after {
     animation: none;
   }
 
-  /* keep a slow spinner so loading is still visible */
-  .reel-spinner {
-    animation-duration: 2s;
+  .reel:hover .reel-poster {
+    transform: none;
   }
 }
 
@@ -5575,234 +5547,47 @@ video.reel-frame {
   margin: 0;
 }
 
-/* ==========================================================================
-   13. Wedding videos (wd-*)
-   16:9 films first, then a "Short wedding videos" block with 9:16 videos.
-   ========================================================================== */
+/* ---------- Poster + play button (add to the wd-* CSS) ---------- */
 
-.wd {
-  padding: clamp(3rem, 7vw, 6rem) 0;
-  color: var(--ink);
-}
-
-.wd-wrap {
-  width: min(1180px, 100% - 2.5rem);
-  margin-inline: auto;
-}
-
-/* ---------- Headings ---------- */
-
-.wd-head {
-  margin-bottom: 2rem;
-}
-
-.wd h2 {
-  margin: 0 0 .6rem;
-  font: 800 clamp(1.9rem, 4.6vw, 3.2rem)/1.05 var(--display);
-  letter-spacing: -.03em;
-}
-
-.wd-sub {
-  max-width: 56ch;
-  margin: 0;
-  font-size: 1.0625rem;
-  color: var(--muted);
-}
-
-.wd-block + .wd-block {
-  margin-top: clamp(3rem, 6vw, 5rem);
-}
-
-.wd-block-title {
-  display: flex;
-  align-items: center;
-  gap: .7rem;
-  margin: 0 0 1.25rem;
-  font: 800 clamp(1.4rem, 3.2vw, 2rem)/1.1 var(--display);
-  letter-spacing: -.02em;
-}
-
-.wd-block-title::before {
-  content: "";
-  flex: none;
-  width: 4px;
-  height: 1.2em;
-  border-radius: 4px;
-  background: var(--accent);
-}
-
-/* ---------- Grids ---------- */
-
-.wd-grid {
-  display: grid;
-  gap: 2rem 1.5rem;
-}
-
-/* 1920 x 1080 */
-.wd-grid--land {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr));
-}
-
-/* 1080 x 1920 */
-.wd-grid--port {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
-  gap: 1.75rem 1.25rem;
-}
-
-/* ---------- Card ---------- */
-
-.wd-card {
-  min-width: 0;
-}
-
-/* The mask is a Safari fix: without it Safari can ignore the rounded
-   clipping and draw iframes/videos blank or unclipped. */
-.wd-frame {
-  position: relative;
-  width: 100%;
-  overflow: hidden;
-  isolation: isolate;
-  background: #000;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  -webkit-mask-image: -webkit-radial-gradient(white, black);
-}
-
-.wd-frame--land { aspect-ratio: 16 / 9; }
-.wd-frame--port { aspect-ratio: 9 / 16; }
-
-.wd-frame iframe,
-.wd-frame video {
+.wd-poster {
   position: absolute;
   inset: 0;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  background: #000;
+  cursor: pointer;
+}
+
+.wd-poster img {
   display: block;
   width: 100%;
   height: 100%;
-  border: 0;
-  background: #000;
-}
-
-.wd-frame video {
   object-fit: cover;
 }
 
-/* ---------- Loading cover ---------- */
-
-.wd-loader,
-.wd-fallback {
+.wd-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
   display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: .75rem;
-  padding: 1.5rem;
-  text-align: center;
-  overflow-wrap: anywhere;
+  place-items: center;
+  width: 72px;
+  height: 72px;
   color: #fff;
-}
-
-.wd-loader {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  gap: .9rem;
-  background:
-    radial-gradient(80% 60% at 50% 0%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 70%),
-    #111;
-  pointer-events: none;
-}
-
-.wd-loader-text {
-  margin: 0;
-  font-size: .9rem;
-  font-weight: 500;
-  opacity: .85;
-}
-
-/* Taking too long: the cover goes away, the player stays usable,
-   and only a small "Reload video" pill remains at the bottom. */
-.wd-loader.is-slow {
-  align-content: end;
-  padding-bottom: 1rem;
-  background: none;
-}
-
-.wd-loader.is-slow .wd-loader-text {
-  padding: .3rem .7rem;
-  font-size: .8rem;
-  background: rgba(10, 12, 20, .75);
-  border-radius: 999px;
-  opacity: 1;
-}
-
-.wd-loader button {
-  padding: .5rem 1rem;
-  font: 600 .85rem var(--body);
-  color: #fff;
-  background: rgba(255, 255, 255, .12);
-  border: 1px solid rgba(255, 255, 255, .35);
-  border-radius: 999px;
-  cursor: pointer;
-  pointer-events: auto;
-  transition: background .2s;
-}
-
-.wd-loader button:hover {
-  background: var(--accent);
-}
-
-/* Gradient ring */
-.wd-spinner {
-  width: 44px;
-  height: 44px;
+  background: rgba(10, 12, 20, .6);
+  border: 2px solid rgba(255, 255, 255, .85);
   border-radius: 50%;
-  background: conic-gradient(from 0deg, transparent 0 25%, var(--c1), var(--c5), var(--c2));
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
-  animation: wd-spin .9s linear infinite;
+  transform: translate(-50%, -50%);
+  transition: transform .2s, background .2s;
 }
 
-@keyframes wd-spin {
-  to { transform: rotate(360deg); }
+.wd-play svg {
+  margin-left: 3px;
 }
 
-/* Link that cannot be embedded */
-.wd-fallback {
-  position: absolute;
-  inset: 0;
-  background: #171717;
-}
-
-.wd-fallback a {
-  font-weight: 600;
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-/* ---------- Text under the video ---------- */
-
-.wd-info {
-  padding-top: .8rem;
-}
-
-.wd-info h4 {
-  margin: 0 0 .2rem;
-  font: 700 1.2rem/1.25 var(--display);
-  letter-spacing: -.015em;
-  overflow-wrap: anywhere;
-}
-
-.wd-info p {
-  margin: 0;
-  font-size: .95rem;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-
-/* ---------- Reduced motion ---------- */
-
-@media (prefers-reduced-motion: reduce) {
-  .wd-spinner {
-    animation-duration: 2s;
-  }
+.wd-poster:hover .wd-play,
+.wd-poster:focus-visible .wd-play {
+  background: var(--accent);
+  transform: translate(-50%, -50%) scale(1.08);
 }

@@ -21,6 +21,26 @@ const CLEAN_PLAYER = true;
 
 const IFRAME_SRC = /<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/i;
 
+/*
+ * YouTube always draws its title and channel bar over the top of the video,
+ * and there is no setting that turns it off. In clean mode the player is made
+ * taller than the frame and the extra strips above and below are cropped away,
+ * so that bar sits outside the visible area. The video itself is not zoomed.
+ */
+const YOUTUBE_CROP = 72; // px cropped from the top and from the bottom
+
+const YOUTUBE_WRAPPER_STYLE = { position: "absolute", inset: 0, overflow: "hidden" };
+
+const YOUTUBE_FRAME_STYLE = {
+  position: "absolute",
+  top: `-${YOUTUBE_CROP}px`,
+  left: 0,
+  width: "100%",
+  height: `calc(100% + ${YOUTUBE_CROP * 2}px)`,
+  border: 0,
+  pointerEvents: "none", // no hover, so YouTube never shows its info bar
+};
+
 /* ==========================================================================
    Link helpers
    ========================================================================== */
@@ -58,6 +78,29 @@ function getYouTubeId(value = "") {
   }
 
   return id && /^[\w-]{6,}$/.test(id) ? id : null;
+}
+
+/** Player address for a YouTube video, with every overlay turned off that can be. */
+function buildYouTubeSrc(id) {
+  const params = new URLSearchParams({
+    autoplay: "1",
+    mute: "1",
+    loop: "1",
+    playlist: id,       // needed for loop to work
+    playsinline: "1",
+    rel: "0",           // related videos only from the same channel
+    modestbranding: "1",
+    iv_load_policy: "3", // no annotations or info cards
+    cc_load_policy: "0", // no captions
+  });
+
+  if (CLEAN_PLAYER) {
+    params.set("controls", "0");
+    params.set("disablekb", "1");
+    params.set("fs", "0");
+  }
+
+  return `https://www.youtube-nocookie.com/embed/${id}?${params}`;
 }
 
 /** Returns { src, pageUrl } for a Vimeo link or embed code, or null. */
@@ -109,11 +152,7 @@ function getPlayer(value) {
 
   const youtubeId = getYouTubeId(value);
   if (youtubeId) {
-    return {
-      type: "embed",
-      provider: "youtube",
-      src: `https://www.youtube-nocookie.com/embed/${youtubeId}?autoplay=1&mute=1&loop=1&playlist=${youtubeId}&playsinline=1&rel=0&modestbranding=1`,
-    };
+    return { type: "embed", provider: "youtube", src: buildYouTubeSrc(youtubeId) };
   }
 
   const parsed = parseUrl(value);
@@ -182,6 +221,8 @@ function HeroPlayer({ player, title, poster }) {
   const iframeRef = useRef(null);
   const [playing, setPlaying] = useState(false);
 
+  const cropYouTube = CLEAN_PLAYER && player.provider === "youtube";
+
   // Safety net: hide the loader even if no "playing" signal ever arrives.
   useEffect(() => {
     const timer = setTimeout(() => setPlaying(true), GIVE_UP_LOADER_MS);
@@ -220,20 +261,29 @@ function HeroPlayer({ player, title, poster }) {
     }
   };
 
+  const iframe = (
+    <iframe
+      ref={iframeRef}
+      className="vh__media"
+      style={cropYouTube ? YOUTUBE_FRAME_STYLE : undefined}
+      src={player.src}
+      title={title || "Showreel"}
+      allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+      allowFullScreen
+      loading="eager"
+      referrerPolicy="strict-origin-when-cross-origin"
+      onLoad={handleIframeLoad}
+    />
+  );
+
   return (
     <>
       {player.type === "embed" ? (
-        <iframe
-          ref={iframeRef}
-          className="vh__media"
-          src={player.src}
-          title={title || "Showreel"}
-          allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-          allowFullScreen
-          loading="eager"
-          referrerPolicy="strict-origin-when-cross-origin"
-          onLoad={handleIframeLoad}
-        />
+        cropYouTube ? (
+          <div style={YOUTUBE_WRAPPER_STYLE}>{iframe}</div>
+        ) : (
+          iframe
+        )
       ) : (
         <video
           className="vh__media"

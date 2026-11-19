@@ -1,5 +1,8 @@
 {
   "projects": {
-    "default": "nhatty-website"
-  }
+    "default": "nhatty-website",
+    "staging": "nhatty-website"
+  },
+  "targets": {},
+  "etags": {}
 }

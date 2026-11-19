@@ -1,234 +1,251 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { collection, getDocs, orderBy, query } from "firebase/firestore";
+import {
+  Component,
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { collection, getDocs, query, where } from "firebase/firestore";
 import { db, configured } from "../firebase.js";
+import { extractSource, getVideoInfo, nextPoster, playerUrl, VIMEO_PLAYER } from "../data/videoLinks.js";
 
 /* ==========================================================================
    Settings
    ========================================================================== */
 
-const SLOW_AFTER_MS = 8000;        // after this, a "Reload / Open original" pill appears
-const FETCH_ATTEMPTS = 3;          // tries for the Firestore video list
-const CACHE_KEY = "reels:list:v1"; // last good list, shown instantly on repeat visits
+const COLLECTION = "tiktoks";
+const CACHE_KEY = "reels:list:v4"; // last good list, shown instantly on repeat visits
+const ATTEMPTS = 3;                // tries per load, with a growing pause
+const FETCH_TIMEOUT_MS = 8000;     // Firestore can hang on a bad connection
+const REFRESH_AFTER_MS = 5 * 60 * 1000; // refresh when the tab comes back after this long
+// How long a tapped video may stay silent before "Reload / Open" appears
+const SLOW_AFTER_MS = { fast: 6000, medium: 10000, slow: 16000 };
 
-const IFRAME_SRC = /<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/i;
-const VIDEO_FILE = /\.(mp4|webm|mov|m4v|ogv)$/i;
-const VIMEO_PLAYER = /^https:\/\/player\.vimeo\.com\//;
-
-const saveData = () =>
-  typeof navigator !== "undefined" && navigator.connection?.saveData === true;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const rank = (video) => (Number.isFinite(video.order) ? video.order : Number.MAX_SAFE_INTEGER);
 
 /* ==========================================================================
-   Video links
+   Connection
+   "fast" | "medium" | "slow" from the browser's connection report (Chrome,
+   Edge, Android). Safari does not report one, so it counts as fast.
    ========================================================================== */
 
-/** Accepts a plain URL or a pasted <iframe> snippet and returns the URL. */
-function extractSource(value = "") {
-  const input = value.trim();
-  const match = input.match(IFRAME_SRC);
-  return (match ? match[1] : input).replace(/&amp;/g, "&").trim();
+const NetContext = createContext({ online: true, level: "fast" });
+
+const getConnection = () => (typeof navigator === "undefined" ? undefined : navigator.connection);
+
+function readLevel() {
+  const connection = getConnection();
+  if (!connection) return "fast";
+  if (connection.saveData === true || /(^|-)2g$/.test(connection.effectiveType)) return "slow";
+  if (connection.effectiveType === "3g") return "medium";
+  return "fast";
 }
 
-function parseUrl(value) {
+function useNetworkState() {
+  const [state, setState] = useState(() => ({
+    online: typeof navigator === "undefined" ? true : navigator.onLine,
+    level: readLevel(),
+  }));
+
+  useEffect(() => {
+    const update = () =>
+      setState((prev) => {
+        const next = { online: navigator.onLine, level: readLevel() };
+        return next.online === prev.online && next.level === prev.level ? prev : next;
+      });
+
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    const connection = getConnection();
+    connection?.addEventListener?.("change", update);
+
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+      connection?.removeEventListener?.("change", update);
+    };
+  }, []);
+
+  return state;
+}
+
+/* ==========================================================================
+   Data
+   ========================================================================== */
+
+function readCache() {
   try {
-    const url = new URL(extractSource(value));
-    return ["http:", "https:"].includes(url.protocol) ? url : null;
+    const list = JSON.parse(localStorage.getItem(CACHE_KEY));
+    return Array.isArray(list) ? list.filter((v) => v && v.id && v.source) : [];
   } catch {
-    return null;
+    return [];
   }
 }
 
-/** Hides the Vimeo title, author, avatar and badge on the player. */
-function cleanVimeoUrl(href) {
+function writeCache(list) {
   try {
-    const url = new URL(href);
-    if (url.hostname !== "player.vimeo.com") return href;
-    ["title", "byline", "portrait", "badge"].forEach((key) => url.searchParams.set(key, "0"));
-    return url.href;
+    localStorage.setItem(CACHE_KEY, JSON.stringify(list));
   } catch {
-    return href;
+    /* storage full or blocked: ignore */
   }
 }
 
-/** Adds autoplay for players that support it (used after the viewer taps play). */
-function withAutoplay(href) {
-  try {
-    const url = new URL(href);
-    if (url.hostname.endsWith("youtube.com") || url.hostname === "player.vimeo.com") {
-      url.searchParams.set("autoplay", "1");
-    }
-    return url.href;
-  } catch {
-    return href;
-  }
-}
+const withTimeout = (promise, ms) =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(Object.assign(new Error("Timed out"), { code: "timeout" })), ms)
+    ),
+  ]);
 
 /**
- * One entry per supported site.
- *   embed  -> player URL, or a falsy value when the link is not a video
- *   poster -> optional cover image URL that needs no network lookup
+ * Published videos. The query filters on `published` on the server, so it
+ * works with rules that only allow reading published documents. Sorting is
+ * done here, so no composite index is needed and documents without an
+ * `order` field are kept.
  */
-const PROVIDERS = [
-  {
-    name: "TikTok",
-    match: (host) => host.endsWith("tiktok.com"),
-    embed: ({ path }) => {
-      const id = path.match(/\/video\/(\d+)/)?.[1];
-      return id && `https://www.tiktok.com/embed/v2/${id}`;
-    },
-  },
-  {
-    name: "YouTube",
-    match: (host) => host === "youtu.be" || host.endsWith("youtube.com"),
-    embed: ({ url, host, path }) => {
-      const id =
-        host === "youtu.be" ? path.split("/")[1]
-        : path === "/watch" ? url.searchParams.get("v")
-        : path.match(/^\/(?:shorts|embed|live|v)\/([\w-]{6,})/)?.[1];
-      return id && `https://www.youtube.com/embed/${encodeURIComponent(id)}?playsinline=1&rel=0`;
-    },
-    poster: (embedUrl) => {
-      const id = new URL(embedUrl).pathname.split("/").pop();
-      return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
-    },
-  },
-  {
-    name: "Instagram",
-    match: (host) => host.endsWith("instagram.com"),
-    embed: ({ path }) => {
-      const match = path.match(/\/(reel|reels|p|tv)\/([\w-]+)/);
-      if (!match) return null;
-      const kind = match[1] === "reels" ? "reel" : match[1];
-      return `https://www.instagram.com/${kind}/${match[2]}/embed`;
-    },
-  },
-  {
-    name: "Vimeo",
-    match: (host) => host.endsWith("vimeo.com"),
-    embed: ({ url, host, path }) => {
-      const id = path.match(/\/(?:video\/)?(\d+)/)?.[1];
-      if (!id) return null;
-      const isPlayer = host === "player.vimeo.com" && path.startsWith("/video/");
-      return cleanVimeoUrl(
-        isPlayer ? url.href : `https://player.vimeo.com/video/${id}${url.search}${url.hash}`
+async function fetchVideos() {
+  let lastError;
+
+  for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+    try {
+      const snapshot = await withTimeout(
+        getDocs(query(collection(db, COLLECTION), where("published", "==", true))),
+        FETCH_TIMEOUT_MS
       );
-    },
-  },
-  {
-    name: "Facebook",
-    match: (host) => host.endsWith("facebook.com") || host === "fb.watch",
-    embed: ({ url }) =>
-      `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url.href)}&show_text=false`,
-  },
-  {
-    name: "Google Drive",
-    match: (host) => host === "drive.google.com" || host === "docs.google.com",
-    embed: ({ url, path }) => {
-      const id = path.match(/\/file\/d\/([^/]+)/)?.[1] || url.searchParams.get("id");
-      return id && `https://drive.google.com/file/d/${encodeURIComponent(id)}/preview`;
-    },
-  },
-];
 
-/**
- * Works out how to show a link:
- *   { type: "embed", embedUrl, poster? } -> <iframe> (after the viewer taps play)
- *   { type: "file",  fileUrl }           -> <video>  (after the viewer taps play)
- *   { type: "link" }                     -> plain link (not embeddable)
- *   null                                 -> not a valid URL
- */
-function getVideoInfo(value = "") {
-  const url = parseUrl(value);
-  if (!url) return null;
-
-  // A pasted iframe snippet already holds the exact player URL.
-  if (IFRAME_SRC.test(value)) {
-    return { type: "embed", name: "Embedded video", embedUrl: cleanVimeoUrl(url.href) };
-  }
-
-  const host = url.hostname.replace(/^(www\.|m\.)/i, "").toLowerCase();
-  const context = { url, host, path: url.pathname };
-
-  for (const provider of PROVIDERS) {
-    if (!provider.match(host)) continue;
-    const embedUrl = provider.embed(context);
-    if (embedUrl) {
-      return { type: "embed", name: provider.name, embedUrl, poster: provider.poster?.(embedUrl) };
+      return snapshot.docs
+        .map((entry) => ({ id: entry.id, ...entry.data() }))
+        .map((v) => ({ ...v, source: String(v.url || v.embedCode || "").trim() }))
+        .filter((v) => v.source)
+        .sort((a, b) => rank(a) - rank(b))
+        .map((v) => ({
+          id: v.id,
+          source: v.source,
+          title: String(v.title || ""),
+          description: String(v.description || ""),
+          poster: typeof v.poster === "string" ? v.poster : "",
+        }));
+    } catch (error) {
+      lastError = error;
+      if (error?.code === "permission-denied") break; // retrying cannot fix rules
+      if (attempt < ATTEMPTS - 1) await wait(600 * 2 ** attempt);
     }
   }
 
-  if (VIDEO_FILE.test(url.pathname)) {
-    return { type: "file", name: "Video file", fileUrl: url.href };
-  }
+  throw lastError;
+}
 
-  return { type: "link", name: host };
+/**
+ * Cached list first, then fresh data. Loads again when the connection comes
+ * back and when the visitor returns to a tab that has been idle for a while.
+ * status: "off" | "loading" | "ready" | "error"
+ */
+function useReels(online) {
+  const canLoad = Boolean(configured && db);
+  const [items, setItems] = useState(() => (canLoad ? readCache() : []));
+  const [status, setStatus] = useState(() => (!canLoad ? "off" : items.length ? "ready" : "loading"));
+  const [reloadKey, setReloadKey] = useState(0);
+  const fetchedAt = useRef(0);
+
+  const reload = useCallback(() => setReloadKey((key) => key + 1), []);
+
+  useEffect(() => {
+    if (!canLoad) {
+      console.warn("Reels: Firebase is not configured. Check your .env file.");
+      return undefined;
+    }
+
+    // Offline: keep whatever is cached and try again when the connection returns.
+    if (!online) {
+      setStatus((s) => (s === "ready" ? s : "error"));
+      return undefined;
+    }
+
+    let alive = true;
+    setStatus((s) => (s === "ready" ? s : "loading"));
+
+    fetchVideos()
+      .then((list) => {
+        if (!alive) return;
+        fetchedAt.current = Date.now();
+        setItems(list);
+        setStatus("ready");
+        writeCache(list);
+      })
+      .catch((error) => {
+        console.error("Reels: loading failed.", error?.code || "", error);
+        if (alive) setStatus((s) => (s === "ready" ? s : "error"));
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, [canLoad, online, reloadKey]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && Date.now() - fetchedAt.current > REFRESH_AFTER_MS) {
+        reload();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [reload]);
+
+  return { items, status, reload };
 }
 
 /* ==========================================================================
-   Small helpers (network)
+   Network and layout helpers
    ========================================================================== */
-
-const posterCache = new Map();
-
-/** Vimeo cover image through oEmbed. Cached, and returns "" on any failure. */
-function vimeoPoster(embedUrl) {
-  if (!posterCache.has(embedUrl)) {
-    const request = fetch(
-      `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(embedUrl)}&width=480`
-    )
-      .then((response) => (response.ok ? response.json() : null))
-      .then((data) => data?.thumbnail_url || "")
-      .catch(() => "");
-    posterCache.set(embedUrl, request);
-  }
-  return posterCache.get(embedUrl);
-}
 
 const warmedOrigins = new Set();
+const EXTRA_ORIGINS = {
+  "https://www.youtube.com": ["https://i.ytimg.com"],
+  "https://player.vimeo.com": ["https://f.vimeocdn.com", "https://i.vimeocdn.com"],
+};
 
-/** Opens the connection to a player a moment before the viewer taps play. */
+/** Opens the connection to a player before the viewer taps play. */
 function warmUp(href) {
   try {
     const { origin } = new URL(href);
-    if (warmedOrigins.has(origin)) return;
-    warmedOrigins.add(origin);
-    const link = document.createElement("link");
-    link.rel = "preconnect";
-    link.href = origin;
-    document.head.appendChild(link);
+    [origin, ...(EXTRA_ORIGINS[origin] || [])].forEach((target) => {
+      if (warmedOrigins.has(target)) return;
+      warmedOrigins.add(target);
+      const link = document.createElement("link");
+      link.rel = "preconnect";
+      link.href = target;
+      link.crossOrigin = "";
+      document.head.appendChild(link);
+    });
   } catch {
     /* ignore */
   }
 }
 
-/* ==========================================================================
-   Hooks
-   ========================================================================== */
+const vimeoPosters = new Map();
 
-/** True while the browser reports a connection (only used for messages). */
-function useOnline() {
-  const [online, setOnline] = useState(() =>
-    typeof navigator === "undefined" ? true : navigator.onLine
-  );
-
-  useEffect(() => {
-    const goOnline = () => setOnline(true);
-    const goOffline = () => setOnline(false);
-    window.addEventListener("online", goOnline);
-    window.addEventListener("offline", goOffline);
-    return () => {
-      window.removeEventListener("online", goOnline);
-      window.removeEventListener("offline", goOffline);
-    };
-  }, []);
-
-  return online;
+/** Vimeo cover through oEmbed. Cached; resolves to "" on any failure. */
+function vimeoPoster(embedUrl) {
+  if (!vimeoPosters.has(embedUrl)) {
+    vimeoPosters.set(
+      embedUrl,
+      fetch(`https://vimeo.com/api/oembed.json?url=${encodeURIComponent(embedUrl)}&width=960`)
+        .then((response) => (response.ok ? response.json() : null))
+        .then((data) => data?.thumbnail_url || "")
+        .catch(() => "")
+    );
+  }
+  return vimeoPosters.get(embedUrl);
 }
 
-/**
- * True once the element is close to the visible part of the scrolling row.
- * The row itself is the observer root, because rootMargin does not reach
- * past an ancestor scroll container when the root is the page.
- */
+/** True (and stays true) once the element is within `margin` of the scrolling row. */
 function useNearScreen(ref, rootRef, margin = "0px 400px") {
   const [near, setNear] = useState(false);
 
@@ -258,166 +275,264 @@ function useNearScreen(ref, rootRef, margin = "0px 400px") {
   return near;
 }
 
-/** Cover image: a given one, an automatic one, or a Vimeo one (looked up once). */
-function usePoster(video, info, enabled) {
-  const given = video.poster || info?.poster || "";
+/**
+ * Cover image: given, automatic (YouTube) or Vimeo's (looked up once, fast
+ * connections only). YouTube starts with its sharpest thumbnail and steps down
+ * if that size does not exist. Slow connections get a small one.
+ */
+function usePoster(info, given, near, level) {
+  const [found, setFound] = useState("");
+  const [step, setStep] = useState("");
+  const [failed, setFailed] = useState(false);
   const embedUrl = info?.type === "embed" ? info.embedUrl : "";
-  const [fetched, setFetched] = useState("");
+  const lookup = !given && !info?.poster && near && level === "fast" && VIMEO_PLAYER.test(embedUrl);
 
   useEffect(() => {
-    if (given || !enabled || !VIMEO_PLAYER.test(embedUrl) || saveData()) return undefined;
+    if (!lookup) return undefined;
     let alive = true;
-    vimeoPoster(embedUrl).then((url) => {
-      if (alive) setFetched(url);
-    });
-    return () => { alive = false; };
-  }, [given, enabled, embedUrl]);
+    vimeoPoster(embedUrl).then((url) => alive && setFound(url));
+    return () => {
+      alive = false;
+    };
+  }, [lookup, embedUrl]);
 
-  return given || fetched;
+  const raw = given || info?.poster || found;
+  const base = level === "slow" ? raw.replace("maxresdefault", "mqdefault") : raw;
+
+  useEffect(() => {
+    setStep("");
+    setFailed(false);
+  }, [base]);
+
+  const url = step || base;
+
+  const fallBack = () => {
+    const smaller = nextPoster(url);
+    if (smaller) setStep(smaller);
+    else setFailed(true);
+  };
+
+  return {
+    url: failed ? "" : url,
+    onError: fallBack,
+    // YouTube answers a missing size with a tiny grey placeholder, not an error.
+    onLoad: (event) => {
+      if (event.currentTarget.naturalWidth <= 120) fallBack();
+    },
+  };
 }
 
-/**
- * Tracks one player after the viewer taps play. If it has not reported
- * "loaded" after a while, `slow` turns on. The player is never hidden for
- * good, because embeds often work without ever firing a load event.
- */
-function usePlayerLoad(enabled) {
-  const [attempt, setAttempt] = useState(0);
-  const [ready, setReady] = useState(false);
-  const [slow, setSlow] = useState(false);
+/** Arrow-button state for the scrolling row. */
+function useRowScroll(rowRef, count) {
+  const [edge, setEdge] = useState({ start: true, end: true });
+
+  const measure = useCallback(() => {
+    const row = rowRef.current;
+    if (!row) return;
+    const start = row.scrollLeft <= 2;
+    const end = row.scrollLeft + row.clientWidth >= row.scrollWidth - 2;
+    setEdge((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+  }, [rowRef]);
 
   useEffect(() => {
-    if (!enabled || ready) return undefined;
-    setSlow(false);
-    const timer = setTimeout(() => setSlow(true), SLOW_AFTER_MS);
-    return () => clearTimeout(timer);
-  }, [enabled, ready, attempt]);
+    const row = rowRef.current;
+    if (!row) return undefined;
+    measure();
+    row.addEventListener("scroll", measure, { passive: true });
+    window.addEventListener("resize", measure);
+    return () => {
+      row.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+    };
+  }, [rowRef, measure, count]);
 
-  const markReady = useCallback(() => {
-    setReady(true);
-    setSlow(false);
-  }, []);
+  const scrollBy = useCallback(
+    (direction) => {
+      const row = rowRef.current;
+      if (!row) return;
+      const card = row.querySelector(".reel");
+      const gap = parseFloat(getComputedStyle(row).columnGap) || 16;
+      const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      row.scrollBy({
+        left: direction * ((card?.offsetWidth ?? 280) + gap),
+        behavior: calm ? "auto" : "smooth",
+      });
+    },
+    [rowRef]
+  );
 
-  const markStuck = useCallback(() => setSlow(true), []);
-
-  const retry = useCallback(() => {
-    setReady(false);
-    setSlow(false);
-    setAttempt((value) => value + 1);
-  }, []);
-
-  return { attempt, ready, slow, markReady, markStuck, retry };
+  return { ...edge, scrollBy };
 }
 
 /* ==========================================================================
    Components
    ========================================================================== */
 
-/** Message shown over the cover while the player loads. */
-function Loader({ slow, onRetry, href }) {
-  if (!slow) {
-    return (
-      <div className="reel-status" role="status" aria-live="polite">
-        <span className="reel-spinner" aria-hidden="true" />
-        <p>Loading video…</p>
-      </div>
-    );
+/** A broken card or section hides itself instead of taking the page down. */
+class Boundary extends Component {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
   }
 
-  return (
-    <div className="reel-status is-slow" role="status" aria-live="polite">
-      <p>Taking longer than usual…</p>
-      <div className="reel-actions">
-        <button type="button" onClick={onRetry}>Reload</button>
-        <a href={href} target="_blank" rel="noopener noreferrer">Open original ↗</a>
-      </div>
-    </div>
-  );
+  componentDidCatch(error) {
+    console.error("Reels: a component crashed and was hidden.", error);
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
 }
 
-function ReelMedia({ video, rootRef, active, onActivate }) {
-  const source = video.embedCode || video.url || "";
+/**
+ * One video. Shows a light cover; builds the real <iframe> or <video> only
+ * when the viewer taps play. `active` is controlled by the section so only
+ * one video plays at a time.
+ */
+function ReelPlayer({ source, title, poster, rootRef, active, onPlay }) {
+  const { online, level } = useContext(NetContext);
   const info = useMemo(() => getVideoInfo(source), [source]);
-  const linkUrl = useMemo(() => extractSource(video.url || source), [video.url, source]);
+  const href = useMemo(() => extractSource(source), [source]);
 
   const frameRef = useRef(null);
+  const videoRef = useRef(null);
+  const levelRef = useRef(level); // frozen while playing, so the player is not reloaded mid-video
+  const wasOnline = useRef(online);
   const near = useNearScreen(frameRef, rootRef);
-  const poster = usePoster(video, info, near);
-  const load = usePlayerLoad(active);
 
-  const isPlayable = info?.type === "embed" || info?.type === "file";
+  const [load, setLoad] = useState({ ready: false, slow: false, attempt: 0 });
+  const markReady = useCallback(() => setLoad((s) => ({ ...s, ready: true, slow: false })), []);
+  const markStuck = useCallback(() => setLoad((s) => ({ ...s, slow: true })), []);
+  const retry = useCallback(() => setLoad((s) => ({ ready: false, slow: false, attempt: s.attempt + 1 })), []);
 
-  // Not embeddable: show a message or a plain link instead of a player.
-  if (!isPlayable) {
+  const cover = usePoster(info, poster, near, level);
+  const target = info?.embedUrl || info?.fileUrl;
+  const isFile = info?.type === "file";
+
+  useEffect(() => {
+    if (!active) levelRef.current = level;
+  }, [active, level]);
+
+  const src = useMemo(
+    () => (info?.type === "embed" ? playerUrl(info, levelRef.current, { clean: true }) : ""),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [info, active]
+  );
+
+  // Open the connection early, unless the visitor is saving data.
+  useEffect(() => {
+    if (near && target && level !== "slow") warmUp(target);
+  }, [near, target, level]);
+
+  // The cover returns when another video starts.
+  useEffect(() => {
+    if (!active) setLoad((s) => (s.ready || s.slow ? { ...s, ready: false, slow: false } : s));
+  }, [active]);
+
+  // No "loaded" signal for a while: offer Reload / Open.
+  useEffect(() => {
+    if (!active || !online || load.ready) return undefined;
+    const timer = setTimeout(markStuck, SLOW_AFTER_MS[level] || SLOW_AFTER_MS.fast);
+    return () => clearTimeout(timer);
+  }, [active, online, load.ready, load.attempt, level, markStuck]);
+
+  // The connection came back while this video was waiting: try again by itself.
+  useEffect(() => {
+    if (online && !wasOnline.current && active && !load.ready) retry();
+    wasOnline.current = online;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online]);
+
+  const start = useCallback(() => {
+    onPlay?.();
+    // Inside the tap, so the browser allows sound.
+    videoRef.current?.play?.().catch(() => {});
+  }, [onPlay]);
+
+  if (!info) {
     return (
-      <div className="reel-frame" ref={frameRef}>
-        {info ? (
-          <div className="reel-link">
-            <span>{info.name || "External link"}</span>
-            <a href={linkUrl} target="_blank" rel="noopener noreferrer">Open video link ↗</a>
-          </div>
-        ) : (
-          <div className="reel-unavailable">Video link is invalid.</div>
-        )}
+      <div className="reel-frame reel-note">
+        <p>Video unavailable</p>
       </div>
     );
   }
 
-  const title = video.title || (info.type === "embed" ? `${info.name} video` : "Video");
-  const slow = active && load.slow;
-  const warm = () => warmUp(info.embedUrl || info.fileUrl);
+  if (info.type === "link") {
+    return (
+      <div className="reel-frame reel-note">
+        <a href={href} target="_blank" rel="noopener noreferrer">
+          Watch on {info.name}
+        </a>
+      </div>
+    );
+  }
+
+  const showCover = !active || !online || !load.ready;
+  const fileSrc = isFile
+    ? level === "slow" || info.fileUrl.includes("#")
+      ? info.fileUrl
+      : `${info.fileUrl}#t=0.1` // first frame as the cover
+    : "";
 
   return (
-    <div className="reel-frame" ref={frameRef}>
-      {active && info.type === "file" && (
+    <div className={`reel-frame${isFile ? " is-file" : ""}${info.name === "YouTube" ? " is-youtube" : ""}`} ref={frameRef}>
+      {isFile && (
         <video
           key={load.attempt}
-          src={info.fileUrl}
+          ref={videoRef}
+          src={fileSrc}
           title={title}
-          poster={poster || undefined}
-          controls
-          autoPlay
+          controls={active}
           playsInline
-          preload="metadata"
-          onLoadedData={load.markReady}
-          onError={load.markStuck}
+          preload={level === "slow" ? "none" : "metadata"}
+          onLoadedData={markReady}
+          onError={markStuck}
         />
       )}
 
-      {active && info.type === "embed" && (
+      {!isFile && active && online && (
         <iframe
           key={load.attempt}
-          src={withAutoplay(info.embedUrl)}
+          src={src}
           title={title}
           allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
           allowFullScreen
           referrerPolicy="strict-origin-when-cross-origin"
-          onLoad={load.markReady}
+          onLoad={markReady}
         />
       )}
 
-      {!load.ready && (
-        <div className={`reel-cover${slow ? " is-slow" : active ? " is-loading" : ""}`}>
-          {near && poster && !slow && (
-            <img className="reel-poster" src={poster} alt="" decoding="async" draggable="false" />
+      {showCover && (
+        <div className={`reel-cover${active ? " is-busy" : ""}`}>
+          {!isFile && !active && near && cover.url && (
+            <img className="reel-poster" src={cover.url} alt="" decoding="async" draggable="false" onLoad={cover.onLoad} onError={cover.onError} />
           )}
 
-          {active ? (
-            <Loader slow={slow} onRetry={load.retry} href={linkUrl} />
+          {!active ? (
+            <button
+              type="button"
+              className="reel-play"
+              aria-label={`Play ${title}`}
+              onClick={start}
+              onPointerEnter={() => target && level !== "slow" && warmUp(target)}
+            >
+              <span className="reel-icon" aria-hidden="true" />
+            </button>
+          ) : !online ? (
+            <div className="reel-status" role="status">
+              <p>No internet connection</p>
+              <small>This video continues when you are back online.</small>
+            </div>
+          ) : load.slow ? (
+            <div className="reel-status" role="status">
+              <div className="reel-actions">
+                <button type="button" onClick={retry}>Reload</button>
+                <a href={href} target="_blank" rel="noopener noreferrer">Open</a>
+              </div>
+            </div>
           ) : (
-            <>
-              <button
-                type="button"
-                className="reel-play"
-                aria-label={`Play ${title}`}
-                onClick={onActivate}
-                onPointerEnter={warm}
-                onFocus={warm}
-              >
-                <span className="reel-play-icon" aria-hidden="true" />
-              </button>
-              <span className="reel-source">{info.name}</span>
-            </>
+            <span className="reel-spinner" role="status" aria-label="Loading video" />
           )}
         </div>
       )}
@@ -425,182 +540,91 @@ function ReelMedia({ video, rootRef, active, onActivate }) {
   );
 }
 
-function ReelCard({ video, rootRef }) {
-  const [active, setActive] = useState(false);
-  const activate = useCallback(() => setActive(true), []);
+const ReelCard = memo(function ReelCard({ video, rootRef, playing, onPlay }) {
+  const play = useCallback(() => onPlay(video.id), [onPlay, video.id]);
 
   return (
-    <article className={`reel${active ? " is-playing" : ""}`}>
-      <ReelMedia video={video} rootRef={rootRef} active={active} onActivate={activate} />
-      {(video.title || video.description) && (
-        <div className="reel-info">
-          {video.title && <h3>{video.title}</h3>}
-          {video.description && <p>{video.description}</p>}
-        </div>
-      )}
+    <article className="reel">
+      <ReelPlayer
+        source={video.source}
+        title={video.title || "Video"}
+        poster={video.poster}
+        rootRef={rootRef}
+        active={playing}
+        onPlay={play}
+      />
     </article>
   );
-}
-
-/* ==========================================================================
-   Data
-   ========================================================================== */
-
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function readCache() {
-  try {
-    const list = JSON.parse(localStorage.getItem(CACHE_KEY));
-    return Array.isArray(list) ? list : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeCache(list) {
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(list));
-  } catch {
-    /* storage full or blocked: ignore */
-  }
-}
-
-/** Loads published videos from Firestore, retrying with a growing pause. */
-async function fetchVideos() {
-  let lastError;
-
-  for (let index = 0; index < FETCH_ATTEMPTS; index += 1) {
-    try {
-      const snapshot = await getDocs(query(collection(db, "tiktoks"), orderBy("order")));
-
-      return snapshot.docs
-        .map((entry) => ({ id: entry.id, ...entry.data() }))
-        .filter((video) => video.published === true && (video.url || video.embedCode))
-        .map(({ id, title, description, url, embedCode, poster }) => ({
-          id, title, description, url, embedCode, poster,
-        }));
-    } catch (error) {
-      lastError = error;
-      if (index < FETCH_ATTEMPTS - 1) await wait(700 * 2 ** index); // 0.7s, 1.4s
-    }
-  }
-
-  throw lastError;
-}
+});
 
 /* ==========================================================================
    Section
    ========================================================================== */
 
-export default function TikTokReels() {
-  const canLoad = Boolean(configured && db);
-
-  const [items, setItems] = useState(() => (canLoad ? readCache() : []));
-  const [status, setStatus] = useState(() =>
-    !canLoad ? "off" : items.length ? "ready" : "loading"
-  );
-  const [reloadKey, setReloadKey] = useState(0);
-  const online = useOnline();
-  const wasOffline = useRef(false);
+function Reels() {
+  const net = useNetworkState();
+  const { items, status, reload } = useReels(net.online);
+  const [playingId, setPlayingId] = useState(null); // one video at a time
   const rowRef = useRef(null);
-
-  const reload = useCallback(() => setReloadKey((value) => value + 1), []);
-
-  // Load the list (again whenever `reload` is called).
-  useEffect(() => {
-    if (!canLoad) {
-      console.warn("Reels: Firebase is not configured, so the section is hidden.");
-      return undefined;
-    }
-
-    let alive = true;
-    setStatus((current) => (current === "ready" ? current : "loading"));
-
-    fetchVideos()
-      .then((videos) => {
-        if (!alive) return;
-        setItems(videos);
-        setStatus("ready");
-        writeCache(videos);
-      })
-      .catch((error) => {
-        console.error("Video loading failed:", error);
-        if (alive) setStatus("error");
-      });
-
-    return () => { alive = false; };
-  }, [canLoad, reloadKey]);
-
-  // When the connection comes back, load the list again.
-  useEffect(() => {
-    if (!online) {
-      wasOffline.current = true;
-    } else if (wasOffline.current) {
-      wasOffline.current = false;
-      reload();
-    }
-  }, [online, reload]);
-
-  // Arrow buttons for mouse users.
-  const scrollRow = useCallback((direction) => {
-    const row = rowRef.current;
-    if (!row) return;
-    const card = row.querySelector(".reel");
-    const gap = parseFloat(getComputedStyle(row).columnGap) || 16;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    row.scrollBy({
-      left: direction * ((card?.offsetWidth ?? 280) + gap),
-      behavior: reduce ? "auto" : "smooth",
-    });
-  }, []);
+  const row = useRowScroll(rowRef, items.length);
 
   const hasItems = items.length > 0;
-
   if (status === "off" || (status === "ready" && !hasItems)) return null;
 
   const showError = status === "error" && !hasItems;
   const showSkeleton = status === "loading" && !hasItems;
 
   return (
-    <section
-      className="reels"
-      id="reels"
-      aria-labelledby="reelsTitle"
-      aria-busy={status === "loading"}
-    >
-      <div className="reels-head">
-        <div>
-          <h2 id="reelsTitle">Short cuts</h2>
-          <p>Quick edits from my videos. Tap one to play.</p>
+    <NetContext.Provider value={net}>
+      <section className="reels" id="reels" aria-labelledby="reelsTitle" aria-busy={status === "loading"}>
+        <div className="reels-head">
+          <div>
+            <h2 id="reelsTitle">Short cuts</h2>
+            <p>Quick edits from my videos. Tap one to play.</p>
+          </div>
+
+          {items.length > 1 && (
+            <div className="reels-nav">
+              <button type="button" onClick={() => row.scrollBy(-1)} disabled={row.start} aria-label="Previous videos">
+                ‹
+              </button>
+              <button type="button" onClick={() => row.scrollBy(1)} disabled={row.end} aria-label="Next videos">
+                ›
+              </button>
+            </div>
+          )}
         </div>
 
-        {items.length > 1 && (
-          <div className="reels-nav">
-            <button type="button" onClick={() => scrollRow(-1)} aria-label="Previous videos">‹</button>
-            <button type="button" onClick={() => scrollRow(1)} aria-label="Next videos">›</button>
+        {showError ? (
+          <div className="reels-error" role="alert">
+            <p>{net.online ? "The videos could not be loaded." : "No internet connection. They will load when you are back online."}</p>
+            {net.online && <button type="button" onClick={reload}>Try again</button>}
+          </div>
+        ) : (
+          <div className="reels-row" ref={rowRef}>
+            {showSkeleton &&
+              [0, 1, 2].map((i) => (
+                <div className="reel reel-skeleton" key={i} aria-hidden="true">
+                  <span className="reel-spinner" />
+                </div>
+              ))}
+
+            {items.map((video) => (
+              <Boundary key={video.id}>
+                <ReelCard video={video} rootRef={rowRef} playing={playingId === video.id} onPlay={setPlayingId} />
+              </Boundary>
+            ))}
           </div>
         )}
-      </div>
+      </section>
+    </NetContext.Provider>
+  );
+}
 
-      {showError ? (
-        <div className="reels-error" role="alert">
-          <p>{online ? "The videos couldn't be loaded." : "No internet connection."}</p>
-          <button type="button" onClick={reload}>Try again</button>
-        </div>
-      ) : (
-        <div className="reels-row" ref={rowRef}>
-          {showSkeleton &&
-            [0, 1, 2].map((index) => (
-              <div className="reel skeleton" key={index} aria-hidden="true">
-                <span className="reel-spinner" />
-              </div>
-            ))}
-
-          {items.map((video) => (
-            <ReelCard key={video.id} video={video} rootRef={rowRef} />
-          ))}
-        </div>
-      )}
-    </section>
+export default function TikTokReels() {
+  return (
+    <Boundary>
+      <Reels />
+    </Boundary>
   );
 }
