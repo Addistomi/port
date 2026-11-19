@@ -5547,16 +5547,195 @@ video.reel-frame {
   margin: 0;
 }
 
-/* ---------- Poster + play button (add to the wd-* CSS) ---------- */
+/* ==========================================================================
+   13. Wedding videos (wd-*)  -  REPLACE the whole old wd-* block with this.
+   16:9 films first, then a "Short wedding videos" block with 9:16 videos.
+   Only the video + a play button are shown (no titles / descriptions).
+   ========================================================================== */
+
+.wd {
+  padding: clamp(3.5rem, 8vw, 7rem) 0;
+  color: var(--ink);
+  background: transparent;
+}
+
+/* Room on the left and right that grows with the screen */
+.wd-wrap {
+  width: 100%;
+  max-width: 1280px;
+  margin-inline: auto;
+  padding-inline: clamp(1.25rem, 6vw, 4.5rem);
+}
+
+/* ---------- Headings ---------- */
+
+.wd-head {
+  margin-bottom: clamp(2rem, 5vw, 3.5rem);
+  text-align: center;
+}
+
+.wd h2 {
+  margin: 0 0 .9rem;
+  font: 800 clamp(2rem, 5.2vw, 3.6rem)/1.04 var(--display);
+  letter-spacing: -.03em;
+}
+
+.wd h2::after {
+  content: "";
+  display: block;
+  width: 72px;
+  height: 5px;
+  margin: 1rem auto 0;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--c1, var(--accent)), var(--c5, var(--accent)), var(--c2, var(--accent)));
+}
+
+.wd-sub {
+  max-width: 52ch;
+  margin: 0 auto;
+  font-size: clamp(1rem, 2.4vw, 1.125rem);
+  color: var(--muted);
+}
+
+.wd-load-error {
+  max-width: 60ch;
+  margin: 0 auto 2rem;
+  padding: .8rem 1rem;
+  text-align: center;
+  font-size: .95rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.wd-block + .wd-block {
+  margin-top: clamp(3.5rem, 8vw, 6rem);
+}
+
+.wd-block-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .75rem;
+  margin: 0 0 clamp(1.5rem, 4vw, 2.25rem);
+  font: 800 clamp(1.4rem, 3.4vw, 2.1rem)/1.1 var(--display);
+  letter-spacing: -.02em;
+}
+
+.wd-block-title::before,
+.wd-block-title::after {
+  content: "";
+  flex: none;
+  width: clamp(24px, 6vw, 64px);
+  height: 3px;
+  border-radius: 4px;
+  background: var(--accent);
+  opacity: .8;
+}
+
+/* ---------- Grids ---------- */
+
+.wd-grid {
+  display: grid;
+  gap: clamp(1.5rem, 3.5vw, 2.5rem);
+}
+
+/* 1920 x 1080: two big columns on desktop, one on tablet/phone */
+.wd-grid--land {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 500px), 1fr));
+}
+
+/* 1080 x 1920: several slim columns, centred */
+.wd-grid--port {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 260px));
+  justify-content: center;
+  gap: clamp(1.25rem, 3vw, 2rem);
+}
+
+/* Phones: two portrait videos per row, comfortable gaps */
+@media (max-width: 560px) {
+  .wd-grid--port {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+}
+
+/* ---------- Card (gradient ring + lift on hover) ---------- */
+
+.wd-card {
+  min-width: 0;
+  padding: 6px;
+  border-radius: 26px;
+  background: var(--line);
+  background: linear-gradient(
+    140deg,
+    color-mix(in srgb, var(--c1, var(--accent)) 70%, transparent),
+    color-mix(in srgb, var(--c5, var(--accent)) 45%, transparent) 55%,
+    color-mix(in srgb, var(--c2, var(--accent)) 70%, transparent)
+  );
+  box-shadow: 0 22px 40px -26px rgba(0, 0, 0, .55);
+  transition: transform .35s cubic-bezier(.2, .8, .2, 1), box-shadow .35s;
+}
+
+@media (hover: hover) {
+  .wd-card:hover {
+    transform: translateY(-6px);
+    box-shadow: 0 30px 55px -24px color-mix(in srgb, var(--accent) 55%, rgba(0, 0, 0, .6));
+  }
+}
+
+@media (max-width: 560px) {
+  .wd-card {
+    padding: 4px;
+    border-radius: 20px;
+  }
+}
+
+/* The mask is a Safari fix: without it Safari can ignore the rounded
+   clipping and draw iframes/videos blank or unclipped. */
+.wd-frame {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  background: #000;
+  border-radius: 21px;
+  -webkit-mask-image: -webkit-radial-gradient(white, black);
+}
+
+@media (max-width: 560px) {
+  .wd-frame { border-radius: 16px; }
+}
+
+.wd-frame--land { aspect-ratio: 16 / 9; }
+.wd-frame--port { aspect-ratio: 9 / 16; }
+
+.wd-frame iframe,
+.wd-frame video {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #000;
+}
+
+.wd-frame video {
+  object-fit: cover;
+}
+
+/* ---------- Poster + play button (shown before a YouTube video plays) ---------- */
 
 .wd-poster {
   position: absolute;
   inset: 0;
   z-index: 1;
+  display: block;
   padding: 0;
   border: 0;
   background: #000;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .wd-poster img {
@@ -5564,30 +5743,232 @@ video.reel-frame {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform .6s cubic-bezier(.2, .8, .2, 1);
+}
+
+/* Hide YouTube's own interface: the player is taller than the frame, so its
+   title bar and logo sit outside the visible (clipped) area. */
+.wd-yt-box {
+  position: absolute;
+  top: -80px;
+  bottom: -80px;
+  left: 0;
+  right: 0;
+  background: #000;
+}
+
+.wd-yt-box iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* Transparent layer over the playing video: blocks YouTube's hover UI,
+   a tap pauses. */
+.wd-tap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.wd-yt-fail {
+  position: absolute;
+  left: 50%;
+  bottom: .75rem;
+  z-index: 3;
+  padding: .35rem .8rem;
+  font-size: .8rem;
+  color: #fff;
+  white-space: nowrap;
+  background: rgba(10, 12, 20, .8);
+  border-radius: 999px;
+  transform: translateX(-50%);
+}
+
+.wd-poster.is-loading { cursor: progress; }
+.wd-poster.is-loading .wd-play::before { display: none; }
+.wd-play .wd-spinner { width: 55%; height: 55%; }
+
+/* Dark fade so the play button always stands out */
+.wd-poster::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(60% 60% at 50% 50%, rgba(0, 0, 0, .05), rgba(0, 0, 0, .45)),
+    linear-gradient(to top, rgba(0, 0, 0, .45), transparent 45%);
+  pointer-events: none;
 }
 
 .wd-play {
   position: absolute;
   top: 50%;
   left: 50%;
+  z-index: 1;
   display: grid;
   place-items: center;
-  width: 72px;
-  height: 72px;
+  width: clamp(56px, 12%, 84px);
+  min-width: 56px;
+  aspect-ratio: 1;
   color: #fff;
-  background: rgba(10, 12, 20, .6);
-  border: 2px solid rgba(255, 255, 255, .85);
+  background: rgba(255, 255, 255, .16);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 2px solid rgba(255, 255, 255, .9);
   border-radius: 50%;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .4);
   transform: translate(-50%, -50%);
-  transition: transform .2s, background .2s;
+  transition: transform .25s, background .25s, border-color .25s;
+}
+
+.wd-frame--port .wd-play {
+  width: clamp(52px, 26%, 72px);
 }
 
 .wd-play svg {
-  margin-left: 3px;
+  width: 42%;
+  height: 42%;
+  margin-left: 6%;
+}
+
+/* Pulsing ring */
+.wd-play::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, .75);
+  animation: wd-pulse 2.2s ease-out infinite;
+}
+
+@keyframes wd-pulse {
+  0%   { transform: scale(1);   opacity: .8; }
+  100% { transform: scale(1.7); opacity: 0; }
+}
+
+.wd-poster:hover img,
+.wd-poster:focus-visible img {
+  transform: scale(1.05);
 }
 
 .wd-poster:hover .wd-play,
 .wd-poster:focus-visible .wd-play {
   background: var(--accent);
-  transform: translate(-50%, -50%) scale(1.08);
+  border-color: var(--accent);
+  transform: translate(-50%, -50%) scale(1.1);
+}
+
+.wd-poster:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+/* ---------- Loading cover ---------- */
+
+.wd-loader,
+.wd-fallback {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: .75rem;
+  padding: 1.5rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: #fff;
+}
+
+.wd-loader {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  gap: .9rem;
+  background:
+    radial-gradient(80% 60% at 50% 0%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 70%),
+    #111;
+  pointer-events: none;
+}
+
+.wd-loader-text {
+  margin: 0;
+  font-size: .9rem;
+  font-weight: 500;
+  opacity: .85;
+}
+
+/* Taking too long: the cover goes away, the player stays usable,
+   and only a small "Reload video" pill remains at the bottom. */
+.wd-loader.is-slow {
+  align-content: end;
+  padding-bottom: 1rem;
+  background: none;
+}
+
+.wd-loader.is-slow .wd-loader-text {
+  padding: .3rem .7rem;
+  font-size: .8rem;
+  background: rgba(10, 12, 20, .75);
+  border-radius: 999px;
+  opacity: 1;
+}
+
+.wd-loader button {
+  padding: .5rem 1rem;
+  font: 600 .85rem var(--body);
+  color: #fff;
+  background: rgba(255, 255, 255, .12);
+  border: 1px solid rgba(255, 255, 255, .35);
+  border-radius: 999px;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background .2s;
+}
+
+.wd-loader button:hover {
+  background: var(--accent);
+}
+
+/* Gradient ring */
+.wd-spinner {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 25%, var(--c1), var(--c5), var(--c2));
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  animation: wd-spin .9s linear infinite;
+}
+
+@keyframes wd-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Link that cannot be embedded */
+.wd-fallback {
+  position: absolute;
+  inset: 0;
+  background: #171717;
+}
+
+.wd-fallback a {
+  font-weight: 600;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ---------- Reduced motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .wd-spinner { animation-duration: 2s; }
+  .wd-play::before { animation: none; display: none; }
+  .wd-card,
+  .wd-poster img,
+  .wd-play { transition: none; }
 }

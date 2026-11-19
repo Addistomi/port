@@ -138,7 +138,7 @@ function getVideoInfo(url = "") {
     }
   }
 
-  if (host === "youtu.be" || host.endsWith("youtube.com")) {
+  if (host === "youtu.be" || host.endsWith("youtube.com") || host.endsWith("youtube-nocookie.com")) {
     let id = null;
     if (host === "youtu.be") id = path.split("/")[1];
     else if (path === "/watch") id = parsed.searchParams.get("v");
@@ -211,6 +211,19 @@ function getVideoInfo(url = "") {
 
   // Any other link is still saved and shows on the site as a link card.
   return { type: "link", name: "Link" };
+}
+
+// Wedding videos: tolerate links pasted without https://, and turn any YouTube
+// link (watch, youtu.be, shorts, live, embed, iframe code) into one clean
+// https://www.youtube.com/embed/ID link. Tracking bits like ?si= are dropped.
+function cleanWeddingLink(value = "") {
+  let src = extractEmbedSource(String(value));
+  if (!src) return "";
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(src) && /^[\w-]+(\.[\w-]+)+(\/|$|\?)/.test(src)) {
+    src = `https://${src}`;
+  }
+  const id = getYouTubeId(src);
+  return id ? `https://www.youtube.com/embed/${id}` : src;
 }
 
 // ---------- thumbnail link helpers (YouTube link OR normal image link) ----------
@@ -1203,6 +1216,7 @@ function TikTokEditor({ initial, onDone, onCancel }) {
                     loading="lazy"
                     allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
                     allowFullScreen
+                    referrerPolicy="strict-origin-when-cross-origin"
                     style={{ width: "100%", height: "100%", border: 0, display: "block", background: "#000" }}
                   />
                 )}
@@ -1379,6 +1393,51 @@ function TikTokPanel({ tiktoks }) {
 
 // ---------- weddings tab (landscape + portrait) ----------
 
+// One preview frame (used for both landscape and portrait previews).
+function WeddingPreviewFrame({ info, format, title, active }) {
+  const f = WEDDING_FORMATS[format];
+  const isPortrait = format === "portrait";
+  return (
+    <div style={{ width: "100%", maxWidth: isPortrait ? 210 : "100%", marginInline: isPortrait ? "auto" : 0 }}>
+      <div
+        style={{
+          width: "100%",
+          aspectRatio: f.ratio,
+          overflow: "hidden",
+          background: "#000",
+          borderRadius: 12,
+          outline: active ? "2px solid var(--accent, #3558E8)" : "1px solid rgba(128,128,128,.3)",
+          outlineOffset: 2,
+        }}
+      >
+        {info.type === "file" ? (
+          <video
+            src={info.fileUrl}
+            controls
+            playsInline
+            preload="metadata"
+            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+          />
+        ) : (
+          <iframe
+            src={info.embedUrl}
+            title={`${title} ${f.label} preview`}
+            loading="lazy"
+            allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+            allowFullScreen
+            referrerPolicy="strict-origin-when-cross-origin"
+            style={{ width: "100%", height: "100%", border: 0, display: "block", background: "#000" }}
+          />
+        )}
+      </div>
+      <div className="lt" style={{ marginTop: ".4rem" }}>
+        <strong>{f.label}</strong>
+        <span>{f.size}{active ? " · selected" : ""}</span>
+      </div>
+    </div>
+  );
+}
+
 function WeddingEditor({ initial, counts, onDone, onCancel }) {
   const { format: startFormat = "landscape", ...startValues } = initial;
 
@@ -1402,7 +1461,8 @@ function WeddingEditor({ initial, counts, onDone, onCancel }) {
   const locked = Boolean(d.id); // an existing video stays in its own collection
   const portrait = format === "portrait";
 
-  const info = d.embedUrl.trim() ? getVideoInfo(d.embedUrl) : null;
+  const cleanLink = cleanWeddingLink(d.embedUrl);
+  const info = cleanLink ? getVideoInfo(cleanLink) : null;
   const canEmbed = info && info.type !== "link";
 
   function chooseFormat(key) {
@@ -1414,14 +1474,9 @@ function WeddingEditor({ initial, counts, onDone, onCancel }) {
     e.preventDefault();
     setError("");
 
-    const inputValue = d.embedUrl.trim();
-    const title = d.title.trim();
+    const inputValue = cleanWeddingLink(d.embedUrl);
+    const title = d.title.trim() || "Wedding video";
     const description = d.description.trim();
-
-    if (!title) {
-      setError("Please enter a title for this wedding video.");
-      return;
-    }
 
     if (title.length > 200) {
       setError("The title must be 200 characters or fewer.");
@@ -1438,7 +1493,7 @@ function WeddingEditor({ initial, counts, onDone, onCancel }) {
       return;
     }
 
-    const embedUrl = extractEmbedSource(inputValue);
+    const embedUrl = inputValue;
     if (!embedUrl || embedUrl.length > 5000) {
       setError("The video link is empty or longer than 5,000 characters.");
       return;
@@ -1475,7 +1530,7 @@ function WeddingEditor({ initial, counts, onDone, onCancel }) {
       const code = err?.code ? ` (${err.code})` : "";
       setError(
         err?.code === "permission-denied"
-          ? `Permission denied${code}. Confirm that you are signed in with the account whose UID is the document ID in the admins collection, and that the latest Firestore rules are published.`
+          ? `Permission denied${code}. Either this account is not in the admins collection, or your Firestore rules for "${col}" only allow certain video links (for example Vimeo only). The rules must allow embedUrl values starting with https://www.youtube.com/embed/ . Then publish the rules and try again.`
           : `Firebase could not save this video${code}: ${err?.message || "Unknown error"}`
       );
       setBusy(false);
@@ -1529,8 +1584,9 @@ function WeddingEditor({ initial, counts, onDone, onCancel }) {
                 required
               />
               <span className="hint2">
-                On Vimeo, click Share, then Embed, and paste the code here. A normal Vimeo, YouTube,
-                Instagram, TikTok, Facebook, Google Drive or direct .mp4 link works too.
+                Paste a YouTube link (watch, youtu.be, Shorts, or embed code) and it is saved as a
+                clean YouTube link. Vimeo, Instagram, TikTok, Facebook, Google Drive and direct
+                .mp4 links work too.
               </span>
             </label>
 
@@ -1547,9 +1603,8 @@ function WeddingEditor({ initial, counts, onDone, onCancel }) {
               <input
                 value={d.title}
                 onChange={(e) => set("title", e.target.value)}
-                placeholder="Sara & Daniel wedding"
+                placeholder="Sara & Daniel wedding (optional, not shown on the site)"
                 maxLength={200}
-                required
               />
             </label>
 
@@ -1591,49 +1646,15 @@ function WeddingEditor({ initial, counts, onDone, onCancel }) {
 
         <aside className="live" aria-label="Live preview">
           {canEmbed ? (
-            <div className="mini">
-              <div
-                className={"wedding-preview-frame" + (portrait ? " is-portrait" : "")}
-                style={{
-                  width: "100%",
-                  maxWidth: portrait ? 300 : "100%",
-                  aspectRatio: WEDDING_FORMATS[format].ratio,
-                  marginInline: portrait ? "auto" : 0,
-                  overflow: "hidden",
-                  background: "#000",
-                  borderRadius: 10,
-                }}
-              >
-                {info.type === "file" ? (
-                  <video
-                    src={info.fileUrl}
-                    controls
-                    playsInline
-                    preload="metadata"
-                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                  />
-                ) : (
-                  <iframe
-                    src={info.embedUrl}
-                    title={`${info.name} preview`}
-                    loading="lazy"
-                    allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-                    allowFullScreen
-                    style={{ width: "100%", height: "100%", border: 0, display: "block", background: "#000" }}
-                  />
-                )}
-              </div>
-
-              <div className="lt">
-                <strong>{d.title || "Wedding video"}</strong>
-                <span>{WEDDING_FORMATS[format].size}</span>
-              </div>
+            <div className="mini" style={{ display: "grid", gap: "1.25rem" }}>
+              <WeddingPreviewFrame info={info} format="landscape" title={d.title || "Wedding video"} active={format === "landscape"} />
+              <WeddingPreviewFrame info={info} format="portrait" title={d.title || "Wedding video"} active={format === "portrait"} />
             </div>
           ) : (
             <p className="hint2">
               {info
                 ? "This link is not supported as an embedded player by the current website player."
-                : "Paste a video link or embed code to preview it here."}
+                : "Paste a video link or embed code to preview it here (landscape and portrait)."}
             </p>
           )}
         </aside>

@@ -68,7 +68,8 @@ const PROVIDERS = [
   {
     name: "YouTube",
     match: (host) =>
-      host === "youtu.be" || host === "youtube.com" || host.endsWith(".youtube.com"),
+      host === "youtu.be" || host === "youtube.com" || host.endsWith(".youtube.com") ||
+      host === "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com"),
     embed: ({ url, host, path }) => {
       const id =
         host === "youtu.be"
@@ -291,13 +292,45 @@ function Loader({ slow, onRetry }) {
   );
 }
 
-/** Thumbnail + play button. The YouTube iframe (and its title bar) is only
- *  mounted after the visitor clicks, so no YouTube info is ever shown. */
-function Poster({ id, title, onPlay }) {
+/** Loads the YouTube IFrame API once. */
+let ytApiPromise = null;
+function loadYouTubeApi() {
+  if (typeof window === "undefined") return Promise.reject(new Error("No window"));
+  if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+
+  if (!ytApiPromise) {
+    ytApiPromise = new Promise((resolve, reject) => {
+      const previous = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        if (typeof previous === "function") previous();
+        resolve(window.YT);
+      };
+      const script = document.createElement("script");
+      script.src = "https://www.youtube.com/iframe_api";
+      script.async = true;
+      script.onerror = () => {
+        ytApiPromise = null;
+        reject(new Error("YouTube player could not load."));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return ytApiPromise;
+}
+
+/** Thumbnail + play button (also used as the paused / ended cover, so
+ *  YouTube's own pause screen and suggestions are never visible). */
+function Poster({ id, title, onPlay, loading = false }) {
   const [src, setSrc] = useState(`https://i.ytimg.com/vi/${id}/maxresdefault.jpg`);
 
   return (
-    <button type="button" className="wd-poster" onClick={onPlay} aria-label={`Play ${title}`}>
+    <button
+      type="button"
+      className={`wd-poster${loading ? " is-loading" : ""}`}
+      onClick={onPlay}
+      disabled={loading}
+      aria-label={`Play ${title}`}
+    >
       <img
         src={src}
         alt=""
@@ -305,9 +338,116 @@ function Poster({ id, title, onPlay }) {
         onError={() => setSrc(`https://i.ytimg.com/vi/${id}/hqdefault.jpg`)}
       />
       <span className="wd-play" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="28" height="28"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>
+        {loading ? (
+          <span className="wd-spinner" />
+        ) : (
+          <svg viewBox="0 0 24 24" width="28" height="28"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>
+        )}
       </span>
     </button>
+  );
+}
+
+/** YouTube player with no YouTube interface:
+ *  - controls, title, logo, keyboard and fullscreen button are turned off
+ *  - the iframe is taller than the frame so the title bar sits outside it
+ *  - a transparent layer blocks YouTube's hover/pause UI; click = pause
+ *  - while not playing, our poster + play button covers the video */
+function YouTubePlayer({ id, title }) {
+  const hostRef = useRef(null);
+  const playerRef = useRef(null);
+  const [phase, setPhase] = useState("idle"); // idle | loading | playing | paused | ended
+  const [failed, setFailed] = useState(false);
+
+  useEffect(
+    () => () => {
+      try {
+        playerRef.current?.destroy();
+      } catch {
+        /* ignore */
+      }
+      playerRef.current = null;
+    },
+    []
+  );
+
+  const start = useCallback(async () => {
+    const existing = playerRef.current;
+    if (existing && typeof existing.playVideo === "function") {
+      if (phase === "ended") existing.seekTo(0, true);
+      existing.playVideo();
+      return;
+    }
+
+    setFailed(false);
+    setPhase("loading");
+
+    try {
+      const YT = await loadYouTubeApi();
+      if (!hostRef.current) return;
+
+      const mount = document.createElement("div");
+      hostRef.current.appendChild(mount);
+
+      playerRef.current = new YT.Player(mount, {
+        videoId: id,
+        playerVars: {
+          autoplay: 1,
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          iv_load_policy: 3,
+          modestbranding: 1,
+          rel: 0,
+          playsinline: 1,
+          cc_load_policy: 0,
+          origin: window.location.origin,
+        },
+        events: {
+          onReady: (e) => e.target.playVideo(),
+          onStateChange: (e) => {
+            const S = YT.PlayerState;
+            if (e.data === S.PLAYING) setPhase("playing");
+            else if (e.data === S.PAUSED) setPhase("paused");
+            else if (e.data === S.ENDED) setPhase("ended");
+          },
+          onError: () => {
+            setFailed(true);
+            setPhase("idle");
+          },
+        },
+      });
+    } catch {
+      setFailed(true);
+      setPhase("idle");
+    }
+  }, [id, phase]);
+
+  const pause = () => playerRef.current?.pauseVideo?.();
+
+  return (
+    <>
+      <div className="wd-yt-box" ref={hostRef} />
+
+      {phase === "playing" && (
+        <button type="button" className="wd-tap" onClick={pause} aria-label={`Pause ${title}`} />
+      )}
+
+      {phase !== "playing" && (
+        <Poster id={id} title={title} onPlay={start} loading={phase === "loading"} />
+      )}
+
+      {failed && (
+        <a
+          className="wd-yt-fail"
+          href={`https://www.youtube.com/watch?v=${id}`}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Could not load the player. Open video ↗
+        </a>
+      )}
+    </>
   );
 }
 
@@ -319,9 +459,8 @@ function WeddingMedia({ video, portrait }) {
   const frameRef = useRef(null);
   const near = useNearScreen(frameRef);
   const isPlayable = info?.type === "embed" || info?.type === "file";
-  const [started, setStarted] = useState(false);
   const usePoster = Boolean(info?.posterId);
-  const mountPlayer = near && (!usePoster || started);
+  const mountPlayer = !usePoster && near;
   const load = usePlayerLoad(isPlayable && mountPlayer);
   const frameClass = `wd-frame ${portrait ? "wd-frame--port" : "wd-frame--land"}`;
 
@@ -359,9 +498,7 @@ function WeddingMedia({ video, portrait }) {
         />
       )}
 
-      {near && usePoster && !started && (
-        <Poster id={info.posterId} title={title} onPlay={() => setStarted(true)} />
-      )}
+      {usePoster && <YouTubePlayer id={info.posterId} title={title} />}
 
       {mountPlayer && info.type === "embed" && (
         <iframe
@@ -383,7 +520,7 @@ function WeddingMedia({ video, portrait }) {
 
 function WeddingCard({ video, portrait }) {
   return (
-    <article className="wd-card">
+    <article className="wd-card" aria-label={video.title || "Wedding video"}>
       <WeddingMedia video={video} portrait={portrait} />
     </article>
   );
