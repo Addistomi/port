@@ -633,12 +633,12 @@ function YouTubeLightbox({ id, title, portrait, onClose }) {
       <div className={stageClass}>
         <div className="wd-yt-box" ref={hostRef} />
 
-        {/* blocks YouTube's own hover UI; a tap plays / pauses */}
+        {/* blocks YouTube's own hover UI; a tap only shows the seek bar */}
         <button
           type="button"
           className="wd-tap"
-          onClick={toggle}
-          aria-label={phase === "playing" ? "Pause video" : "Play video"}
+          onClick={poke}
+          aria-label="Show video controls"
         />
 
         {/* paused / ended / loading cover (hides any YouTube pause screen) */}

@@ -963,7 +963,9 @@ h1 {
   .lane {
     height: 42px;
   }
-}/* ---------- 7. Work grid and popup ---------- */
+}
+
+/* ---------- 7. Work grid and popup ---------- */
 
 /* Lets the glowing border rotate smoothly */
 @property --ang {
@@ -1452,6 +1454,276 @@ dd {
     grid-template-columns: 1fr 1fr;
   }
 }
+/* ---------- Play button on thumbnails (add at the end of styles.css) ---------- */
+.dlg-art { position: relative; }
+.dlg-art video { width: 100%; height: 100%; display: block; object-fit: contain; background: #000; }
+.dlg-art:not(.is-playing)::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 45%, rgba(0, 0, 0, .4)); pointer-events: none; }
+
+.play-badge { position: absolute; inset: 0; margin: auto; z-index: 1; width: 84px; height: 84px; border: 0; border-radius: 50%; background: #fff; color: #10131B; display: grid; place-items: center; box-shadow: 0 14px 40px -8px rgba(0, 0, 0, .6); transition: transform .2s ease; }
+.play-badge::before { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .85); animation: play-ring 2s ease-out infinite; pointer-events: none; }
+.play-badge:hover { transform: scale(1.08); }
+.dlg-art .play-badge svg { width: 34px; height: 34px; margin-left: 4px; fill: currentColor; }
+@keyframes play-ring { from { transform: scale(1); opacity: .9; } to { transform: scale(1.7); opacity: 0; } }
+
+/* small play mark on grid thumbnails that have a film */
+.play-chip { position: absolute; left: 8px; top: 8px; z-index: 1; width: 32px; height: 32px; border-radius: 50%; background: rgba(10, 12, 20, .75); color: #fff; display: grid; place-items: center; backdrop-filter: blur(4px); }
+.play-chip svg { width: 14px; height: 14px; margin-left: 2px; fill: currentColor; }
+
+@media (max-width: 760px) {
+  .play-badge { width: 68px; height: 68px; }
+  .dlg-art .play-badge svg { width: 28px; height: 28px; }
+}
+
+
+/* ==========================================================================
+   Film player (inside the popup's .dlg-art box)
+   ========================================================================== */
+
+.film {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+  color: #fff;
+  outline: none;
+  isolation: isolate;
+}
+
+.film-iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.film-other {
+  display: grid;
+  place-items: center;
+}
+
+.film-other a {
+  font-weight: 700;
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The player is taller than the picture, so YouTube's title bar sits outside it */
+.film-box {
+  position: absolute;
+  top: -70px;
+  bottom: -70px;
+  left: 0;
+  right: 0;
+  background: #000;
+}
+
+.film-box iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  object-fit: initial;
+}
+
+/* Transparent layer: blocks YouTube's hover buttons, a tap shows the time bar */
+.film-tap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Loading / paused / finished cover (hides YouTube's own screens) */
+.film-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: #000;
+  pointer-events: none;
+}
+
+.film-cover img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  filter: brightness(.6);
+}
+
+.film-spin {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 25%, var(--c1, #fff), var(--c5, #fff), var(--c2, #fff));
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  animation: film-spin .9s linear infinite;
+}
+
+@keyframes film-spin {
+  to { transform: rotate(360deg); }
+}
+
+.film-fail {
+  position: absolute;
+  left: 50%;
+  bottom: 3.5rem;
+  z-index: 4;
+  padding: .35rem .8rem;
+  font-size: .8rem;
+  color: #fff;
+  white-space: nowrap;
+  background: rgba(10, 12, 20, .85);
+  border-radius: 99px;
+  transform: translateX(-50%);
+}
+
+/* Controls */
+.film-ctrl {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  padding: 1.75rem .6rem .45rem;
+  background: linear-gradient(to top, rgba(0, 0, 0, .8), transparent);
+  transition: opacity .3s;
+}
+
+.film.is-playing:not(.is-ui) .film-ctrl {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.film.is-playing:not(.is-ui) {
+  cursor: none;
+}
+
+.film-row {
+  display: flex;
+  align-items: center;
+  gap: .1rem;
+}
+
+.film-spacer { flex: 1; }
+
+.film-time {
+  margin-left: .4rem;
+  font-size: .78rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: .9;
+}
+
+.film-btn {
+  display: inline-grid;
+  place-items: center;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 .3rem;
+  color: #fff;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background .2s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.film-btn:hover,
+.film-btn:focus-visible {
+  background: rgba(255, 255, 255, .18);
+  outline: none;
+}
+
+.film-btn--txt {
+  font: 700 .75rem var(--body, system-ui, sans-serif);
+}
+
+/* Time bar: drag forward or backward */
+.film-seek {
+  display: block;
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.film-seek:focus-visible { outline: none; }
+
+.film-seek::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 99px;
+  background: linear-gradient(to right, var(--accent) var(--pct, 0%), rgba(255, 255, 255, .3) var(--pct, 0%));
+}
+
+.film-seek::-moz-range-track {
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, .3);
+}
+
+.film-seek::-moz-range-progress {
+  height: 5px;
+  border-radius: 99px;
+  background: var(--accent);
+}
+
+.film-seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 15px;
+  height: 15px;
+  margin-top: -5px;
+  background: #fff;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .5);
+}
+
+.film-seek::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  background: #fff;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .5);
+}
+
+@media (max-width: 480px) {
+  .film-time { font-size: .72rem; }
+  .film-btn { min-width: 32px; height: 32px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .film-spin { animation-duration: 2s; }
+}
+
+/* Keep the player's small icons from being stretched by ".dlg-art svg" */
+.film .film-btn svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
 
 /* ---------- 8. Grade slider, process, services, contact, footer ---------- */
 .cmp {

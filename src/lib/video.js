@@ -1,6 +1,14 @@
 // Works out what kind of video link you pasted.
 // Videos stay on YouTube, Vimeo or any web address (free). Firebase only stores the link.
 
+// Quiet player: no related videos, no annotations, minimal YouTube branding.
+// (YouTube still draws its own title bar for a moment when a video starts.
+//  It is part of their player and cannot be switched off from outside.)
+const YT_QUIET = "rel=0&modestbranding=1&iv_load_policy=3&cc_load_policy=0&playsinline=1&fs=1&color=white";
+// Vimeo can hide its title, author and portrait completely.
+const VIMEO_QUIET = "title=0&byline=0&portrait=0&badge=0&dnt=1";
+const FILE_RE = /^https:\/\/.+\.(mp4|webm|mov|m4v|ogv)(\?.*)?$/i;
+
 function identify(url) {
   if (!url || !/^https:\/\//.test(url)) return null;
   let u;
@@ -33,25 +41,29 @@ function identify(url) {
   return null;
 }
 
-// For project films: click to play, with sound.
+// For project films: starts when the visitor presses play, with sound.
 export function parseVideo(url) {
   const v = identify(url);
-  if (!v) return null;
-  if (v.provider === "youtube") {
+  if (v?.provider === "youtube") {
     return {
       provider: "youtube",
-      embed: `https://www.youtube-nocookie.com/embed/${v.id}?rel=0&autoplay=1`,
+      embed: `https://www.youtube-nocookie.com/embed/${v.id}?${YT_QUIET}&autoplay=1`,
       thumbs: [
         `https://i.ytimg.com/vi/${v.id}/maxresdefault.jpg`,
         `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`,
       ],
     };
   }
-  return {
-    provider: "vimeo",
-    embed: `https://player.vimeo.com/video/${v.id}?autoplay=1${v.hash ? `&h=${v.hash}` : ""}`,
-    thumbs: [], // Vimeo has no public thumbnail URL
-  };
+  if (v?.provider === "vimeo") {
+    return {
+      provider: "vimeo",
+      embed: `https://player.vimeo.com/video/${v.id}?${VIMEO_QUIET}&autoplay=1${v.hash ? `&h=${v.hash}` : ""}`,
+      thumbs: [], // Vimeo has no public thumbnail URL
+    };
+  }
+  // A direct video file, for example https://example.com/film.mp4 (no branding at all)
+  if (FILE_RE.test(url || "")) return { provider: "file", src: url, thumbs: [] };
+  return null;
 }
 
 // For the hero showreel: starts by itself, muted, and loops.
@@ -60,18 +72,15 @@ export function parseReel(url) {
   if (v?.provider === "youtube") {
     return {
       provider: "youtube",
-      embed: `https://www.youtube-nocookie.com/embed/${v.id}?autoplay=1&mute=1&loop=1&playlist=${v.id}&playsinline=1&rel=0`,
+      embed: `https://www.youtube-nocookie.com/embed/${v.id}?${YT_QUIET}&autoplay=1&mute=1&loop=1&playlist=${v.id}`,
     };
   }
   if (v?.provider === "vimeo") {
     return {
       provider: "vimeo",
-      embed: `https://player.vimeo.com/video/${v.id}?autoplay=1&muted=1&loop=1&playsinline=1${v.hash ? `&h=${v.hash}` : ""}`,
+      embed: `https://player.vimeo.com/video/${v.id}?${VIMEO_QUIET}&autoplay=1&muted=1&loop=1&playsinline=1${v.hash ? `&h=${v.hash}` : ""}`,
     };
   }
-  // A direct video file, for example https://example.com/reel.mp4
-  if (/^https:\/\/.+\.(mp4|webm|mov|m4v|ogv)(\?.*)?$/i.test(url || "")) {
-    return { provider: "file", src: url };
-  }
+  if (FILE_RE.test(url || "")) return { provider: "file", src: url };
   return null;
 }
