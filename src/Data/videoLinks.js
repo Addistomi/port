@@ -1,25 +1,22 @@
 /**
- * Video link helpers. Pure functions: no React, no network.
+ * Video link helpers. Pure functions only: no React, no network.
  * Accepts a plain URL or a pasted embed code and works out how to show it.
- *
- * getVideoInfo(value) returns one of:
- *   { type: "embed", name, embedUrl, poster?, aspect }  -> <iframe>
- *   { type: "file",  name, fileUrl, aspect }            -> <video>
- *   { type: "link",  name }                             -> plain link (cannot be embedded)
- *   null                                                -> not a valid URL
  */
 
-const IFRAME_SRC = /<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/i;
+const IFRAME_SRC = /<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/i;
 const EMBED_LINK = /\b(?:cite|data-instgrm-permalink)\s*=\s*["']([^"']+)["']/i;
 const TIKTOK_ID = /\bdata-video-id\s*=\s*["'](\d+)["']/i;
 const FIRST_HREF = /\bhref\s*=\s*["'](https?:[^"']+)["']/i;
 const VIDEO_FILE = /\.(mp4|webm|mov|m4v|ogv)$/i;
 
-export const VERTICAL = "9 / 16";
-export const WIDE = "16 / 9";
-export const VIMEO_PLAYER = /^https:\/\/player\.vimeo\.com\//;
+/* ==========================================================================
+   Reading a link
+   ========================================================================== */
 
-/** The URL inside a plain link, an <iframe>, or a TikTok / Instagram <blockquote>. */
+/**
+ * Returns the URL from a plain link or a pasted embed code:
+ * an <iframe>, a TikTok <blockquote>, or an Instagram <blockquote>.
+ */
 export function extractSource(value = "") {
   const input = String(value).trim();
   let found = input;
@@ -40,41 +37,43 @@ export function extractSource(value = "") {
 function parseUrl(value) {
   try {
     const url = new URL(extractSource(value));
-    return /^https?:$/.test(url.protocol) ? url : null;
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
   } catch {
     return null;
   }
 }
 
-/** Width and height attributes of a pasted <iframe>, as a CSS aspect-ratio. */
-function snippetAspect(input) {
-  const w = Number(input.match(/\bwidth\s*=\s*["']?(\d+)/i)?.[1]);
-  const h = Number(input.match(/\bheight\s*=\s*["']?(\d+)/i)?.[1]);
-  return w > 0 && h > 0 ? `${w} / ${h}` : null;
+/* ==========================================================================
+   Player addresses
+   ========================================================================== */
+
+/**
+ * YouTube address that its player can be controlled through
+ * (play, pause, seek): enablejsapi is on, and YouTube's own bar is off
+ * because the reels draw their own.
+ */
+function youtubeEmbed(id) {
+  const params = new URLSearchParams({
+    playsinline: "1",
+    rel: "0",
+    modestbranding: "1",
+    iv_load_policy: "3",
+    controls: "0",
+    disablekb: "1",
+    fs: "0",
+    enablejsapi: "1",
+    loop: "1",
+    playlist: id, // needed for loop; also means no "more videos" end screen
+  });
+  if (typeof window !== "undefined") params.set("origin", window.location.origin);
+  return `https://www.youtube.com/embed/${encodeURIComponent(id)}?${params}`;
 }
 
-/** Hides the Vimeo title, author, avatar and badge, and avoids shared player ids. */
-function cleanVimeo(href) {
-  try {
-    const url = new URL(href);
-    if (url.hostname !== "player.vimeo.com") return href;
-    ["title", "byline", "portrait", "badge"].forEach((k) => url.searchParams.set(k, "0"));
-    url.searchParams.delete("player_id");
-    url.searchParams.set("autopause", "1");
-    url.searchParams.set("dnt", "1");
-    return url.href;
-  } catch {
-    return href;
-  }
-}
-
-/** Adds autoplay for players that honour it. Used after the viewer taps play. */
+/** Adds autoplay (used when a player is created at the moment of the tap). */
 export function withAutoplay(href) {
   try {
     const url = new URL(href);
-    if (url.hostname.endsWith("youtube.com") || url.hostname === "player.vimeo.com") {
-      url.searchParams.set("autoplay", "1");
-    }
+    if (url.hostname.endsWith("youtube.com")) url.searchParams.set("autoplay", "1");
     return url.href;
   } catch {
     return href;
@@ -82,99 +81,58 @@ export function withAutoplay(href) {
 }
 
 /**
- * The URL to load after the viewer taps play.
- *   level: "fast" | "medium" | "slow" (from the connection). Vimeo is asked for
- *          a lower quality on slower connections so it starts sooner.
- *   clean: true for a frame that has no room for YouTube's own bars. YouTube
- *          then hides its controls (tap the video to pause) and annotations.
+ * One entry per supported site.
+ *   embed  -> player URL, or a falsy value when the link is not a video
+ *   poster -> optional cover image that needs no network lookup
  */
-export function playerUrl(info, level = "fast", { clean = false } = {}) {
-  try {
-    const url = new URL(withAutoplay(info.embedUrl));
-    if (url.hostname === "player.vimeo.com" && level !== "fast") {
-      url.searchParams.set("quality", level === "slow" ? "360p" : "540p");
-    }
-    if (clean && url.hostname.endsWith("youtube.com")) {
-      url.searchParams.set("controls", "0");
-      url.searchParams.set("fs", "0");
-      url.searchParams.set("disablekb", "1");
-      url.searchParams.set("iv_load_policy", "3");
-    }
-    return url.href;
-  } catch {
-    return info.embedUrl;
-  }
-}
-
-const POSTER_STEPS = ["maxresdefault", "sddefault", "hqdefault"];
-
-/** The next smaller YouTube thumbnail, or null when there is none. */
-export function nextPoster(url = "") {
-  const step = POSTER_STEPS.findIndex((name) => url.includes(`/${name}.`));
-  return step >= 0 && step < POSTER_STEPS.length - 1
-    ? url.replace(POSTER_STEPS[step], POSTER_STEPS[step + 1])
-    : null;
-}
-
-const youtubeId = ({ url, host, path }) =>
-  host === "youtu.be"
-    ? path.split("/")[1]
-    : path === "/watch"
-      ? url.searchParams.get("v")
-      : path.match(/^\/(?:shorts|embed|live|v)\/([\w-]{6,})/)?.[1];
-
 const PROVIDERS = [
   {
+    id: "tiktok",
     name: "TikTok",
     match: (host) => host.endsWith("tiktok.com"),
     embed: ({ path }) => {
       const id = path.match(/\/video\/(\d+)/)?.[1];
       return id && `https://www.tiktok.com/embed/v2/${id}`;
     },
-    aspect: () => VERTICAL,
   },
   {
+    id: "youtube",
     name: "YouTube",
     match: (host) => host === "youtu.be" || host.endsWith("youtube.com"),
-    embed: (ctx) => {
-      const id = youtubeId(ctx);
-      return id && `https://www.youtube.com/embed/${encodeURIComponent(id)}?playsinline=1&rel=0&modestbranding=1`;
+    embed: ({ url, host, path }) => {
+      const id =
+        host === "youtu.be"
+          ? path.split("/")[1]
+          : path === "/watch"
+            ? url.searchParams.get("v")
+            : path.match(/^\/(?:shorts|embed|live|v)\/([\w-]{6,})/)?.[1];
+      return id && youtubeEmbed(id);
     },
-    // Sharpest first. Not every video has the large sizes, so the player walks
-    // down the list with nextPoster() until one loads.
-    poster: (embedUrl) => `https://i.ytimg.com/vi/${new URL(embedUrl).pathname.split("/").pop()}/maxresdefault.jpg`,
-    aspect: ({ path }) => (path.startsWith("/shorts/") ? VERTICAL : WIDE),
+    poster: (embedUrl) => {
+      const id = new URL(embedUrl).pathname.split("/").pop();
+      return `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`;
+    },
   },
   {
+    id: "instagram",
     name: "Instagram",
     match: (host) => host.endsWith("instagram.com"),
     embed: ({ path }) => {
-      const m = path.match(/\/(reel|reels|p|tv)\/([\w-]+)/);
-      return m && `https://www.instagram.com/${m[1] === "reels" ? "reel" : m[1]}/${m[2]}/embed`;
-    },
-    aspect: () => VERTICAL,
-  },
-  {
-    name: "Vimeo",
-    match: (host) => host.endsWith("vimeo.com"),
-    embed: ({ url, host, path }) => {
-      const id = path.match(/\/(?:video\/)?(\d+)/)?.[1];
-      if (!id) return null;
-      if (host === "player.vimeo.com" && path.startsWith("/video/")) return cleanVimeo(url.href);
-      // Unlisted videos carry a hash: vimeo.com/123/abcdef or ?h=abcdef
-      const hash = path.match(/\/\d+\/([a-f0-9]{8,})/i)?.[1] || url.searchParams.get("h");
-      const out = new URL(`https://player.vimeo.com/video/${id}`);
-      if (hash) out.searchParams.set("h", hash);
-      return cleanVimeo(out.href);
+      const match = path.match(/\/(reel|reels|p|tv)\/([\w-]+)/);
+      if (!match) return null;
+      const kind = match[1] === "reels" ? "reel" : match[1];
+      return `https://www.instagram.com/${kind}/${match[2]}/embed`;
     },
   },
   {
+    id: "facebook",
     name: "Facebook",
     match: (host) => host.endsWith("facebook.com") || host === "fb.watch",
     embed: ({ url }) =>
       `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url.href)}&show_text=false`,
   },
   {
+    id: "drive",
     name: "Google Drive",
     match: (host) => host === "drive.google.com" || host === "docs.google.com",
     embed: ({ url, path }) => {
@@ -184,47 +142,44 @@ const PROVIDERS = [
   },
 ];
 
+/**
+ * Works out how to show a link:
+ *   { type: "embed", provider, name, embedUrl, poster? } -> <iframe>
+ *   { type: "file",  name, fileUrl }                     -> <video>
+ *   { type: "link",  name }                              -> plain link (not embeddable)
+ *   null                                                 -> not a valid URL
+ */
 export function getVideoInfo(value = "") {
-  const input = String(value);
-  const url = parseUrl(input);
+  const url = parseUrl(value);
   if (!url) return null;
 
   const host = url.hostname.replace(/^(www\.|m\.)/i, "").toLowerCase();
-  const ctx = { url, host, path: url.pathname };
-  const provider = PROVIDERS.find((p) => p.match(host));
+  const isYouTube = host === "youtu.be" || host.endsWith("youtube.com");
 
-  // A pasted <iframe> already holds the exact player URL: trust it as it is.
-  if (IFRAME_SRC.test(input)) {
-    const embedUrl = cleanVimeo(url.href);
-    return {
-      type: "embed",
-      name: provider?.name || "Embedded video",
-      embedUrl,
-      poster: provider?.poster?.(embedUrl),
-      aspect: snippetAspect(input) || provider?.aspect?.(ctx) || WIDE,
-    };
+  // A pasted <iframe> from any site other than YouTube already holds the
+  // exact player URL. (YouTube is rebuilt below so it can be controlled.)
+  if (IFRAME_SRC.test(String(value)) && !isYouTube) {
+    return { type: "embed", provider: "other", name: "Embedded video", embedUrl: url.href };
   }
 
-  const embedUrl = provider?.embed(ctx);
-  if (embedUrl) {
-    return {
-      type: "embed",
-      name: provider.name,
-      embedUrl,
-      poster: provider.poster?.(embedUrl),
-      aspect: provider.aspect?.(ctx) || WIDE,
-    };
-  }
+  const context = { url, host, path: url.pathname };
 
-  if (host.endsWith("dropbox.com") && VIDEO_FILE.test(url.pathname)) {
-    const raw = new URL(url.href);
-    raw.searchParams.delete("dl");
-    raw.searchParams.set("raw", "1");
-    return { type: "file", name: "Dropbox video", fileUrl: raw.href, aspect: WIDE };
+  for (const provider of PROVIDERS) {
+    if (!provider.match(host)) continue;
+    const embedUrl = provider.embed(context);
+    if (embedUrl) {
+      return {
+        type: "embed",
+        provider: provider.id,
+        name: provider.name,
+        embedUrl,
+        poster: provider.poster?.(embedUrl),
+      };
+    }
   }
 
   if (VIDEO_FILE.test(url.pathname)) {
-    return { type: "file", name: "Video file", fileUrl: url.href, aspect: WIDE };
+    return { type: "file", name: "Video file", fileUrl: url.href };
   }
 
   return { type: "link", name: host };
