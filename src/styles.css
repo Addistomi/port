@@ -6232,7 +6232,14 @@ video.reel-frame {
   inset: 0;
   z-index: 2;
   background: #000;
-  cursor: pointer;
+  pointer-events: none; /* taps go straight to the video layer underneath */
+}
+
+.wd-lb-spin {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: -22px 0 0 -22px;
 }
 
 .wd-lb-cover img {

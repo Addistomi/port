@@ -643,15 +643,9 @@ function YouTubeLightbox({ id, title, portrait, onClose }) {
 
         {/* paused / ended / loading cover (hides any YouTube pause screen) */}
         {phase !== "playing" && (
-          <div className={`wd-lb-cover is-${phase}`} onClick={toggle}>
+          <div className={`wd-lb-cover is-${phase}`} aria-hidden="true">
             <img src={`https://i.ytimg.com/vi/${id}/hqdefault.jpg`} alt="" />
-            <span className="wd-play" aria-hidden="true">
-              {phase === "loading" ? (
-                <span className="wd-spinner" />
-              ) : (
-                <svg viewBox="0 0 24 24" width="28" height="28"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>
-              )}
-            </span>
+            {phase === "loading" && <span className="wd-spinner wd-lb-spin" />}
           </div>
         )}
 
