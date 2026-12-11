@@ -4833,6 +4833,20 @@ dialog.cv-card::backdrop {
 
 /* ---------- Card ---------- */
 
+/* Each card sits in a slot, so the empty place keeps its size when the
+   card pops out. The accent colour follows the slot's position in the row. */
+.reel-slot {
+  position: relative;
+  min-width: 0;
+  scroll-snap-align: start;
+}
+
+.reel-slot:nth-child(5n + 1) > .reel { --k: var(--r-c1); }
+.reel-slot:nth-child(5n + 2) > .reel { --k: var(--r-c2); }
+.reel-slot:nth-child(5n + 3) > .reel { --k: var(--r-c3); }
+.reel-slot:nth-child(5n + 4) > .reel { --k: var(--r-c4); }
+.reel-slot:nth-child(5n + 5) > .reel { --k: var(--r-c5); }
+
 .reel {
   --k: var(--r-accent);
 
@@ -4850,13 +4864,6 @@ dialog.cv-card::backdrop {
   box-shadow: 0 10px 30px -22px rgba(0, 0, 0, .9);
   transition: transform .3s cubic-bezier(.2, .8, .2, 1), box-shadow .3s, border-color .3s;
 }
-
-/* Each card gets its own accent colour */
-.reel:nth-child(5n + 1) { --k: var(--r-c1); }
-.reel:nth-child(5n + 2) { --k: var(--r-c2); }
-.reel:nth-child(5n + 3) { --k: var(--r-c3); }
-.reel:nth-child(5n + 4) { --k: var(--r-c4); }
-.reel:nth-child(5n + 5) { --k: var(--r-c5); }
 
 /* Hover glow: real mouse only. The lift never applies to a playing card. */
 @media (hover: hover) {
@@ -4884,8 +4891,6 @@ dialog.cv-card::backdrop {
 .reel:focus-within {
   border-color: var(--k);
 }
-
-
 
 /* ---------- Video frame (vertical 9:16) ---------- */
 
@@ -4993,8 +4998,6 @@ dialog.cv-card::backdrop {
   box-shadow: 0 8px 24px -6px rgba(0, 0, 0, .6);
   transition: transform .25s cubic-bezier(.2, .8, .2, 1), background .2s;
 }
-
-
 
 /* Triangle, centred with margins so it works in every browser */
 .reel-play-icon::before {
@@ -5296,6 +5299,69 @@ dialog.cv-card::backdrop {
   color: #fff;
 }
 
+/* ---------- Pop-out card (opens when play is pressed) ----------
+   The card is not moved or re-created, so the preloaded player keeps working.
+   No transform is used on the playing card (it can blank iframes in Safari). */
+
+/* The section sits above the page while a card is open */
+.reels.has-popout {
+  z-index: 1000;
+}
+
+.reels-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  background: rgba(8, 10, 18, .78);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  animation: reel-fade .2s ease;
+}
+
+.reels.has-popout .reels-row {
+  z-index: 3;
+}
+
+/* The playing card floats in the middle of the screen */
+.reel.is-playing {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  width: min(420px, 92vw, calc((100dvh - 7rem) * 9 / 16));
+  height: fit-content;
+  margin: auto;
+  border-color: var(--k);
+  box-shadow:
+    0 0 60px -10px rgba(0, 0, 0, .9),
+    0 30px 80px -20px rgba(0, 0, 0, .9);
+  animation: reel-fade .22s ease;
+}
+
+/* Close button */
+.reel-close {
+  position: absolute;
+  top: .6rem;
+  right: .6rem;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0 0 .15rem;
+  font: 400 1.5rem / 1 var(--body, inherit);
+  color: #fff;
+  background: rgba(10, 12, 20, .7);
+  border: 1px solid rgba(255, 255, 255, .35);
+  border-radius: 50%;
+  cursor: pointer;
+  transition: background .2s;
+}
+
+.reel-close:hover,
+.reel-close:focus-visible {
+  background: var(--k);
+}
+
 /* ---------- Animations ---------- */
 
 @keyframes reel-shimmer {
@@ -5304,6 +5370,11 @@ dialog.cv-card::backdrop {
 
 @keyframes reel-spin {
   to { transform: rotate(360deg); }
+}
+
+@keyframes reel-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 
 /* ---------- Small screens ---------- */
@@ -5330,7 +5401,9 @@ dialog.cv-card::backdrop {
     transition: none;
   }
 
-  .reel.skeleton {
+  .reel.skeleton,
+  .reels-backdrop,
+  .reel.is-playing {
     animation: none;
   }
 

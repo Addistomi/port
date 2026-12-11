@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useReels } from "../data/reelsData.js";
 import { extractSource, getVideoInfo, withAutoplay } from "../data/videoLinks.js";
 import {
@@ -16,8 +16,33 @@ import ReelControls from "./ReelControls.jsx";
    Settings
    ========================================================================== */
 
-const PRELOAD_MARGIN = "0px 150px"; // preload YouTube players for cards this close to the screen
-const AUTOPLAY_FALLBACK_MS = 1500;  // if a preloaded player does not answer, reload it with autoplay
+const PRELOAD_MARGIN = "0px 400px"; // cards this close to the screen are loaded ahead of the tap
+const AUTOPLAY_FALLBACK_MS = 1000;  // a preloaded YouTube player that stays silent is reloaded with autoplay
+
+/* ==========================================================================
+   Helpers
+   ========================================================================== */
+
+/** Removes mute / muted from a player address so the video starts with sound. */
+function withSound(url) {
+  try {
+    const parsed = new URL(url, window.location.href);
+    parsed.searchParams.delete("mute");
+    parsed.searchParams.delete("muted");
+    return parsed.toString();
+  } catch {
+    return url.replace(/([?&])(mute|muted)=[^&#]*&?/gi, "$1").replace(/[?&]$/, "");
+  }
+}
+
+/** Sends a command to a YouTube iframe. */
+function commandPlayer(iframe, func, args = []) {
+  try {
+    iframe?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args }), "*");
+  } catch {
+    /* the player is not reachable yet */
+  }
+}
 
 /* ==========================================================================
    Small pieces
@@ -62,15 +87,52 @@ function Poster({ src }) {
   );
 }
 
+/** What the card shows when the video cannot be played here. */
+function FallbackFrame({ info, linkUrl }) {
+  return (
+    <div className="reel-frame">
+      {info ? (
+        <div className="reel-link">
+          <a href={linkUrl} target="_blank" rel="noopener noreferrer">Watch video</a>
+        </div>
+      ) : (
+        <div className="reel-unavailable">Video unavailable</div>
+      )}
+    </div>
+  );
+}
+
+/** The cover over the player: poster, play button, and the loading state. */
+function Cover({ active, slow, near, poster, linkUrl, warmHref, onRetry, onActivate }) {
+  const state = slow ? " is-slow" : active ? " is-loading" : "";
+
+  return (
+    <div className={`reel-cover${state}`}>
+      {near && poster && !slow && <Poster src={poster} />}
+
+      {active ? (
+        <Loader slow={slow} onRetry={onRetry} href={linkUrl} />
+      ) : (
+        <button
+          type="button"
+          className="reel-play"
+          aria-label="Play video"
+          onClick={onActivate}
+          onPointerDown={(event) => event.pointerType === "mouse" && onActivate()}
+          onFocus={() => warmHref && warmUp(warmHref)}
+        >
+          <span className="reel-play-icon" aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 /* ==========================================================================
    One video
    ========================================================================== */
 
-function ReelMedia({ video, rootRef, active, onActivate }) {
-  const source = video.embedCode || video.url || "";
-  const info = useMemo(() => getVideoInfo(source), [source]);
-  const linkUrl = useMemo(() => extractSource(video.url || source), [video.url, source]);
-
+function PlayableMedia({ video, info, linkUrl, rootRef, active, onActivate }) {
   const frameRef = useRef(null);
   const iframeRef = useRef(null);
   const videoRef = useRef(null);
@@ -82,29 +144,41 @@ function ReelMedia({ video, rootRef, active, onActivate }) {
   const near = useNearScreen(frameRef, rootRef);
   const inView = useNearScreen(frameRef, rootRef, { margin: PRELOAD_MARGIN, sticky: false });
 
-  const isFile = info?.type === "file";
-  const isYouTube = info?.provider === "youtube";
-  const playable = isFile || info?.type === "embed";
+  const isFile = info.type === "file";
+  const isEmbed = info.type === "embed";
+  const isYouTube = info.provider === "youtube";
 
   const load = usePlayerLoad(active, fast ? SLOW_AFTER_MS : SLOW_AFTER_MS * 2.5, isYouTube ? started : undefined);
+  const { reset, retry } = load;
 
-  const rawPoster = video.poster || info?.poster || "";
+  const rawPoster = video.poster || info.poster || "";
   const poster = fast ? rawPoster : rawPoster.replace("maxresdefault", "hqdefault");
-  const warmHref = info?.embedUrl || info?.fileUrl;
+  const warmHref = info.embedUrl || info.fileUrl;
 
-  // YouTube players are loaded early (hidden under the cover) so a tap plays at once.
-  const preload = isYouTube && inView && fast;
-  const mountEmbed = info?.type === "embed" && (active || preload);
-  const mounted = mountEmbed || (active && isFile);
+  // YouTube players and video files are loaded ahead of the tap (hidden under
+  // the cover), so pressing play starts them at once. TikTok, Instagram and the
+  // others are only loaded when tapped, because they would start by themselves.
+  const preload = inView && fast && (isYouTube || isFile);
+  const mountEmbed = isEmbed && (active || preload);
+  const mountFile = isFile && (active || preload);
+  const mounted = mountEmbed || mountFile;
 
-  // Play, pause and drag-to-seek for YouTube and for direct video files.
-  // TikTok, Instagram and the others bring their own controls.
+  // Play, pause and drag-to-seek for YouTube and for video files.
   const youtube = useYouTubeControls(iframeRef, isYouTube && load.ready);
   const file = useVideoControls(videoRef, active && isFile, load.attempt);
   const controls = isYouTube ? youtube : isFile ? file : null;
-
   const { start, stop } = youtube;
-  const { reset, retry } = load;
+
+  const unmute = useCallback(() => {
+    commandPlayer(iframeRef.current, "unMute");
+    commandPlayer(iframeRef.current, "setVolume", [100]);
+  }, []);
+
+  // The latest "loaded" callback, readable from effects without re-running them.
+  const markReadyRef = useRef(load.markReady);
+  markReadyRef.current = load.markReady;
+
+  /* ---------- Loading ahead ---------- */
 
   // Connections to the player's servers, opened before they are needed.
   useEffect(() => {
@@ -116,14 +190,7 @@ function ReelMedia({ video, rootRef, active, onActivate }) {
     if (!mounted) reset();
   }, [mounted, reset]);
 
-  // Remember that YouTube has really started, so its loading screen is never shown.
-  useEffect(() => {
-    if (active && youtube.playing) setStarted(true);
-  }, [active, youtube.playing]);
-
-  useEffect(() => {
-    setStarted(false);
-  }, [load.attempt]);
+  /* ---------- Playing ---------- */
 
   // Only one video plays at a time: when another card is chosen, this one
   // is paused and goes back to its cover.
@@ -135,12 +202,37 @@ function ReelMedia({ video, rootRef, active, onActivate }) {
     };
   }, [active, stop]);
 
-  // Tap: play with sound from the start.
+  // A preloaded video file starts on the tap.
   useEffect(() => {
-    if (active && isYouTube && youtube.ready) start();
-  }, [active, isYouTube, youtube.ready, start]);
+    const element = videoRef.current;
+    if (!active || !isFile || !element) return;
+    if (element.readyState >= 2) markReadyRef.current();
+    element.currentTime = 0;
+    element.play().catch(() => {});
+  }, [active, isFile, load.attempt]);
 
-  // If a preloaded player never answers, reload it once with autoplay in its address.
+  // YouTube: remember that it has really started, so its loading screen is never shown.
+  useEffect(() => {
+    if (active && youtube.playing) setStarted(true);
+  }, [active, youtube.playing]);
+
+  useEffect(() => {
+    setStarted(false);
+  }, [load.attempt]);
+
+  // YouTube: sound on, then play from the start.
+  useEffect(() => {
+    if (!active || !isYouTube || !youtube.ready) return;
+    unmute();
+    start();
+  }, [active, isYouTube, youtube.ready, unmute, start]);
+
+  // ...and once more when it is really playing (after the reload below).
+  useEffect(() => {
+    if (active && isYouTube && youtube.playing) unmute();
+  }, [active, isYouTube, youtube.playing, unmute]);
+
+  // A preloaded YouTube player that never answers is reloaded once, with autoplay in its address.
   useEffect(() => {
     if (!active || !isYouTube || youtube.ready || !load.ready || autoplayFallback) return undefined;
     const timer = setTimeout(() => {
@@ -150,30 +242,15 @@ function ReelMedia({ video, rootRef, active, onActivate }) {
     return () => clearTimeout(timer);
   }, [active, isYouTube, youtube.ready, load.ready, retry, autoplayFallback]);
 
-  // Not playable here: a plain link, or a message.
-  if (!playable) {
-    return (
-      <div className="reel-frame" ref={frameRef}>
-        {info ? (
-          <div className="reel-link">
-            <a href={linkUrl} target="_blank" rel="noopener noreferrer">Watch video</a>
-          </div>
-        ) : (
-          <div className="reel-unavailable">Video unavailable</div>
-        )}
-      </div>
-    );
-  }
+  /* ---------- Render ---------- */
 
   const slow = active && load.slow;
   const playerShown = isYouTube ? started : load.ready;
   const showCover = !active || !playerShown;
 
-  // Created early (no autoplay) when preloading; created at the tap otherwise.
-  const embedSrc =
-    info.type === "embed" && (!isYouTube || !fast || autoplayFallback)
-      ? withAutoplay(info.embedUrl)
-      : info.embedUrl;
+  // Loaded early without autoplay; autoplay is added only for the fallback and for other providers.
+  const needsAutoplay = !isYouTube || !fast || autoplayFallback;
+  const embedSrc = isEmbed ? withSound(needsAutoplay ? withAutoplay(info.embedUrl) : info.embedUrl) : undefined;
 
   // YouTube ignores the mouse (so it never shows its own overlays), so a click
   // on the picture pauses or plays through our own controls.
@@ -185,15 +262,15 @@ function ReelMedia({ video, rootRef, active, onActivate }) {
   return (
     <>
       <div className="reel-frame" ref={frameRef} onClick={handleFrameClick}>
-        {active && isFile && (
+        {mountFile && (
           <video
             key={load.attempt}
             ref={videoRef}
             src={info.fileUrl}
             poster={poster || undefined}
-            autoPlay
+            muted={false}
             playsInline
-            preload={fast ? "auto" : "metadata"}
+            preload={fast || active ? "auto" : "metadata"}
             onLoadedData={load.markReady}
             onError={load.markStuck}
           />
@@ -216,24 +293,16 @@ function ReelMedia({ video, rootRef, active, onActivate }) {
         )}
 
         {showCover && (
-          <div className={`reel-cover${slow ? " is-slow" : active ? " is-loading" : ""}`}>
-            {near && poster && !slow && <Poster src={poster} />}
-
-            {active ? (
-              <Loader slow={slow} onRetry={retry} href={linkUrl} />
-            ) : (
-              <button
-                type="button"
-                className="reel-play"
-                aria-label="Play video"
-                onClick={onActivate}
-                onPointerDown={(event) => event.pointerType === "mouse" && onActivate()}
-                onFocus={() => warmHref && warmUp(warmHref)}
-              >
-                <span className="reel-play-icon" aria-hidden="true" />
-              </button>
-            )}
-          </div>
+          <Cover
+            active={active}
+            slow={slow}
+            near={near}
+            poster={poster}
+            linkUrl={linkUrl}
+            warmHref={warmHref}
+            onRetry={retry}
+            onActivate={onActivate}
+          />
         )}
       </div>
 
@@ -242,16 +311,48 @@ function ReelMedia({ video, rootRef, active, onActivate }) {
   );
 }
 
-function ReelCard({ video, rootRef, active, onActivate }) {
+function ReelMedia({ video, ...props }) {
+  const source = video.embedCode || video.url || "";
+  const info = useMemo(() => getVideoInfo(source), [source]);
+  const linkUrl = useMemo(() => extractSource(video.url || source), [video.url, source]);
+
+  const playable = info?.type === "file" || info?.type === "embed";
+  if (!playable) return <FallbackFrame info={info} linkUrl={linkUrl} />;
+
+  return <PlayableMedia video={video} info={info} linkUrl={linkUrl} {...props} />;
+}
+
+function ReelCard({ video, rootRef, active, onActivate, onClose }) {
+  const slotRef = useRef(null);
+  const [slotHeight, setSlotHeight] = useState(null);
+
+  // The card leaves the row when it pops out, so the empty place keeps its size.
+  const handleActivate = () => {
+    const measured = slotRef.current?.offsetHeight ?? null;
+    setSlotHeight((current) => current ?? measured);
+    onActivate(video.id);
+  };
+
+  useEffect(() => {
+    if (!active) setSlotHeight(null);
+  }, [active]);
+
   return (
-    <article className={`reel${active ? " is-playing" : ""}`}>
-      <ReelMedia
-        video={video}
-        rootRef={rootRef}
-        active={active}
-        onActivate={() => onActivate(video.id)}
-      />
-    </article>
+    <div
+      className="reel-slot"
+      ref={slotRef}
+      style={active && slotHeight ? { height: slotHeight } : undefined}
+    >
+      <article className={`reel${active ? " is-playing" : ""}`}>
+        <ReelMedia video={video} rootRef={rootRef} active={active} onActivate={handleActivate} />
+
+        {active && (
+          <button type="button" className="reel-close" aria-label="Close video" onClick={onClose}>
+            ×
+          </button>
+        )}
+      </article>
+    </div>
   );
 }
 
@@ -266,6 +367,21 @@ export default function TikTokReels() {
   const [activeId, setActiveId] = useState(null); // the one video that is playing
 
   const hasItems = items.length > 0;
+  const popped = activeId !== null;
+  const close = useCallback(() => setActiveId(null), []);
+
+  // While a card is popped out: Escape closes it and the page behind does not scroll.
+  useEffect(() => {
+    if (!popped) return undefined;
+    const onKey = (event) => event.key === "Escape" && close();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [popped, close]);
 
   if (status === "off" || (status === "ready" && !hasItems)) return null;
 
@@ -274,7 +390,7 @@ export default function TikTokReels() {
 
   return (
     <section
-      className="reels"
+      className={`reels${popped ? " has-popout" : ""}`}
       id="reels"
       aria-labelledby="reelsTitle"
       aria-busy={status === "loading"}
@@ -297,6 +413,8 @@ export default function TikTokReels() {
         )}
       </div>
 
+      {popped && <div className="reels-backdrop" onClick={close} aria-hidden="true" />}
+
       {showError ? (
         <div className="reels-error" role="alert">
           <p>{online ? "The videos could not be loaded." : "No internet connection."}</p>
@@ -318,6 +436,7 @@ export default function TikTokReels() {
               rootRef={rowRef}
               active={activeId === video.id}
               onActivate={setActiveId}
+              onClose={close}
             />
           ))}
         </div>
